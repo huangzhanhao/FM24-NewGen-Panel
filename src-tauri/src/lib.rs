@@ -252,7 +252,7 @@ pub fn run() {
             let webview_data = data_dir.join("webview");
             std::fs::create_dir_all(&webview_data)?;
             tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
-                .title("NewGAN Manager") // 窗口标题
+                .title("FM24 NewGen Panel") // 窗口标题
                 .inner_size(1280.0, 800.0) // 初始内容区尺寸（宽×高，单位逻辑像素）
                 .min_inner_size(860.0, 600.0) // 窗口拖小下限（低于此宽布局不再保证）
                 .resizable(true) // 允许用户拖拽改变窗口大小
@@ -337,7 +337,7 @@ pub fn run() {
             commands::set_current_group,      // 切换当前头像包（组）
             commands::delete_group,           // 删除组
             commands::validate_image_dirs,    // 校验 14 个种族目录是否齐全
-            commands::check_integrity, // 检查完整性：识别三套头像包标准（图片直铺/14/65）并给出缺失目录
+            commands::check_integrity, // 检查完整性：识别头像包标准（图片直铺 / 标准二 14 目录 / 标准三 126 目录）并给出缺失目录
             commands::create_missing_dirs, // 批量创建缺失目录
             commands::scan_images,     // 扫描头像：建图片索引缓存（供替换复用），结果写日志
             commands::scan_rtf,        // 扫描RTF：解析名单并填充预览缓存，结果写日志

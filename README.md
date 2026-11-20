@@ -1,11 +1,11 @@
-# NewGAN Manager
+# FM24 NewGen Panel
 
 > 为 Football Manager 的 NewGAN / 随机人批量匹配头像（facepack）的桌面工具。
 > 随机人名单可来自 FM24 导出的 RTF、FM24 `.fm` 存档，或 Windows 上正在运行的 FM24 游戏进程。
 
-![Tauri Build](https://github.com/huangzhanhao/NewGAN-Manager-ByHzH/actions/workflows/tauri.yml/badge.svg)
+![Tauri Build](https://github.com/huangzhanhao/FM24-NewGen-Panel/actions/workflows/tauri.yml/badge.svg)
 
-**当前版本：v2.0.0** ｜ Fork 自 [Maradonna90/NewGAN-Manager](https://github.com/Maradonna90/NewGAN-Manager) ｜ 基于 **Tauri 2 + Rust + Svelte 5 + TypeScript** 重构，无需 Python / .NET 运行时。
+**当前版本：v2.0.0** ｜ 从 [huangzhanhao/NewGAN-Manager](https://github.com/huangzhanhao/NewGAN-Manager) 完全重构而来的独立项目，技术栈为 **Tauri 2 + Rust + Svelte 5 + TypeScript**，无需 Python / .NET 运行时。
 
 ## 功能概览
 
@@ -21,14 +21,14 @@
 
 ## 安装与准备
 
-### Windows 安装
+### 安装
 
-1. 从 [Releases](https://github.com/huangzhanhao/NewGAN-Manager-ByHzH/releases) 下载 Windows NSIS 安装包，例如 `NewGAN-Manager_2.0.0_x64-setup.exe`。
-2. 安装到当前用户目录，通常无需管理员权限；运行游戏内存读取时，如果进程打开失败，可尝试以管理员身份运行本工具。
-3. 应用使用系统 WebView2。Windows 10/11 通常已内置，缺失时按安装引导补齐。
-4. 当前安装包未购买代码签名证书。如遇 SmartScreen 或杀毒软件提示，请先确认安装包来源。
+1. 从 [Releases](https://github.com/huangzhanhao/FM24-NewGen-Panel/releases) 下载对应平台的产物：Windows 为 NSIS 安装包（如 `FM24 NewGen Panel_2.0.0_x64-setup.exe`），macOS 为 dmg，Linux 为 deb 或 AppImage。
+2. Windows 安装到当前用户目录，通常无需管理员权限；运行游戏内存读取时，如果进程打开失败，可尝试以管理员身份运行本工具。
+3. Windows 使用系统 WebView2（10/11 通常已内置，缺失时按安装引导补齐）；macOS / Linux 使用系统 WebKit。
+4. 当前产物未购买代码签名证书。Windows 的 SmartScreen 或 macOS 的 Gatekeeper 提示，请先确认产物来源再放行。
 
-当前仓库的正式安装包配置仅包含 **Windows NSIS（currentUser）**。CI 会执行 Windows、macOS、Linux 构建矩阵，但这不等同于为三个平台都提供相同形式的安装包；其他平台可从源码构建。**运行中游戏内存读取仅支持 Windows。**
+CI 在 Windows、macOS、Linux 三端矩阵构建，推送 `v*` 标签时自动把各平台产物上传到 GitHub Release；本地构建默认仍只产出 Windows NSIS（currentUser）。**运行中游戏内存读取仅支持 Windows。**
 
 ### 准备头像包
 
@@ -261,7 +261,7 @@ pnpm tauri build
 
 开发服务器固定使用 `1420` 端口。`pnpm tauri dev` 会先通过 `scripts/dev-server.mjs` 检查该端口上是否已经是本项目的 Vite 页面，是则复用，否则再启动开发服务器。Rust 构建产物统一位于项目根目录的 `target/`。
 
-CI 工作流位于 `.github/workflows/tauri.yml`，包含 Rust 测试、前端测试以及 Windows / macOS / Linux 构建矩阵。
+CI 工作流位于 `.github/workflows/tauri.yml`：Rust 单元测试（Windows）与前端测试（Ubuntu）先行门禁，随后 Windows / macOS（双架构）/ Linux 三端矩阵并行构建；推送 `v*` 标签时自动创建 Release 并上传各平台产物。
 
 ### 项目结构
 
@@ -319,7 +319,7 @@ v2 首次启动会尝试从旧版便携数据目录或 `%LOCALAPPDATA%\NewGAN Ma
 
 ## 致谢
 
-上游项目与其贡献者：
+NewGAN 头像包项目与贡献者：
 
 **[Maradonna](https://community.sigames.com/profile/50821-maradonna/) (gestalt)** — 发起、编码、图像生成；
 **Samaroy** — 协调、图像生成；

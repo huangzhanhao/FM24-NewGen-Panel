@@ -220,7 +220,7 @@ StaffFemale：
 | 禁重复 | 抽中即移除，池可耗尽并返回 `PoolExhausted` | 每目录 Deck 发完重洗，不因人数超过池容量而耗尽 |
 | 分发入口 | `PackLayout::Standard { standard: 2 }` | `PackLayout::Standard { standard: 3 }`，使用递归扫描池 |
 
-两套规则目前都执行各自的语义 `validate()`；整体加载还要求两份 `FolderList` 交集为 0。
+两套规则在加载与保存时都执行各自的语义 `validate()`；整体加载还要求两份 `FolderList` 交集为 0。
 
 ## 9. 本仓库实现与验证
 
@@ -238,9 +238,9 @@ StaffFemale：
 6. `family_routing_covers_female_and_staff_dirs`、`staff_rosters_from_real_rtfs_land_in_their_own_family`：四类路由、女职员换区、真实职员名单与成功计数。
 7. `pick_weighted_rule_only_uses_available_dirs`：不可用目录剔除与剩余权重归一。
 8. `real_shape_pack_scans_classifies_and_picks_without_leaving_the_list`、`dotted_filename_has_single_identity_in_the_pool`：真实目录形态全链路与带点文件名身份。
-9. `standard3_rule_file_registration`、`ensure_then_load_roundtrip_and_corrupt_reports_path`：规则保存、首启导出、不覆盖用户文件与损坏路径报错。
+9. `standard3_rule_file_registration`（`standard3.rs`）与 `ensure_then_load_roundtrip_and_corrupt_reports_path`（`templates/mod.rs` 共享测试）：规则保存、首启导出、不覆盖用户文件与损坏路径报错。
 
-2026-09-10 的社区标准三真实包实测中，男球员 2563 组全部直中规则候选、零回退，禁重复轮的 `from` 全部唯一，且每条映射都能定位到真实文件。对任意本机包可运行冒烟测试：
+社区标准三真实包实测中，男球员 2563 组全部直中规则候选、零回退，禁重复轮的 `from` 全部唯一，且每条映射都能定位到真实文件。对任意本机包可运行冒烟测试：
 
 ```powershell
 $env:NEWGAN_REAL_PACK_DIR = "D:\path\to\facepack"

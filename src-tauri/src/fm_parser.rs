@@ -19,7 +19,7 @@ use crate::logger::LogSink;
 use crate::nationality::NationalityTable;
 use crate::rtf_scanner::{
     person_kind, DetailedInfo, PlayerRecord, RosterCounts, RosterSummary, RtfFormat,
-    NEWGAN_UID_PREFIX,
+    NEWGEN_UID_PREFIX,
 };
 
 // ===================== 常量 ======================================================================
@@ -2125,7 +2125,7 @@ fn assemble(
     let status = db[r + 4];
 
     let uid = if s.newgen {
-        format!("{NEWGAN_UID_PREFIX}{}", s.uid)
+        format!("{NEWGEN_UID_PREFIX}{}", s.uid)
     } else {
         s.uid.to_string()
     };
@@ -2217,7 +2217,7 @@ fn assemble(
             valid_code(skin_display(db[r + 8], eth), 0, 19)
         },
         avatar: String::new(),
-        is_newgan: if s.newgen { "Yes" } else { "No" }.to_string(),
+        is_newgen: if s.newgen { "Yes" } else { "No" }.to_string(),
         gender: gender.to_string(),
         age: age.to_string(),
         height,
@@ -2299,7 +2299,7 @@ fn emit_records(
         if record.primary_nat.is_empty() {
             empty_nat += 1;
         }
-        if keep_only_newgen && !record.uid.starts_with(NEWGAN_UID_PREFIX) {
+        if keep_only_newgen && !record.uid.starts_with(NEWGEN_UID_PREFIX) {
             filtered += 1;
         } else {
             chunk.push(record);
@@ -2641,9 +2641,9 @@ pub(crate) fn parse_fm_save(
 
     let summary = RosterSummary {
         total: data.len(),
-        newgan: data
+        newgen: data
             .iter()
-            .filter(|p| p.uid.starts_with(NEWGAN_UID_PREFIX))
+            .filter(|p| p.uid.starts_with(NEWGEN_UID_PREFIX))
             .count(),
         detailed: true,
         format: "FM 存档名单（球员+职员）",
@@ -3426,13 +3426,13 @@ mod tests {
         let total = report.data.len() as f64;
 
         // 新生占比：1/3 附近，落在宽区间内（真档两端差异极大，这里只守住口径不被清零/全占）。
-        let newgan = report
+        let newgen = report
             .data
             .iter()
-            .filter(|p| p.uid.starts_with(NEWGAN_UID_PREFIX))
+            .filter(|p| p.uid.starts_with(NEWGEN_UID_PREFIX))
             .count();
-        let newgan_ratio = newgan as f64 / total;
-        assert!((0.05..=0.60).contains(&newgan_ratio), "新生占比 {newgan_ratio:.4} 越界");
+        let newgen_ratio = newgen as f64 / total;
+        assert!((0.05..=0.60).contains(&newgen_ratio), "新生占比 {newgen_ratio:.4} 越界");
 
         // 0xFF 肤色占比：§14 红线区间 16.12%..=74.63%；夹具按 2/5 构造。
         let ff_ratio = report.skin_ff as f64 / report.bound as f64;
@@ -3490,9 +3490,9 @@ mod tests {
 
         // 「仅随机人」筛选：keep_only_newgen=true 时只留 r- 前缀，filtered 与差量一致。
         let filtered = h.run(true, &AtomicBool::new(false));
-        assert_eq!(filtered.data.len(), newgan);
-        assert_eq!(filtered.filtered, N - newgan);
-        assert!(filtered.data.iter().all(|p| p.uid.starts_with(NEWGAN_UID_PREFIX)));
+        assert_eq!(filtered.data.len(), newgen);
+        assert_eq!(filtered.filtered, N - newgen);
+        assert!(filtered.data.iter().all(|p| p.uid.starts_with(NEWGEN_UID_PREFIX)));
     }
 
     // ---- 13. 真档判卷（RTF 真值逐列 + 全局不变量） ---------------------------------------------------
@@ -3621,7 +3621,7 @@ mod tests {
         cols.entry("hair").or_default().feed(&ours.hair_color, &truth.hair_color);
         cols.entry("eth").or_default().feed(&ours.ethnicity_code, &truth.ethnicity_code);
         cols.entry("skin").or_default().feed(dstr(d, |x| &x.skin_code), dstr(t, |x| &x.skin_code));
-        let ng = |r: &PlayerRecord| if r.uid.starts_with(NEWGAN_UID_PREFIX) { "Yes" } else { "No" };
+        let ng = |r: &PlayerRecord| if r.uid.starts_with(NEWGEN_UID_PREFIX) { "Yes" } else { "No" };
         cols.entry("newgen").or_default().feed(ng(ours), ng(truth));
         let sex = |r: &PlayerRecord| if r.kind.is_female() { "Female" } else { "Male" };
         cols.entry("sex").or_default().feed(sex(ours), sex(truth));
@@ -3678,9 +3678,9 @@ mod tests {
         assert_eq!(summary.format_code, RtfFormat::ExtPlayer);
         assert_eq!(summary.language, "English");
         assert_eq!(
-            summary.newgan,
-            data.iter().filter(|p| p.uid.starts_with(NEWGAN_UID_PREFIX)).count(),
-            "{tag} 摘要 newgan 应与 r- 前缀计数一致"
+            summary.newgen,
+            data.iter().filter(|p| p.uid.starts_with(NEWGEN_UID_PREFIX)).count(),
+            "{tag} 摘要 newgen 应与 r- 前缀计数一致"
         );
         assert_eq!(counts.kept, data.len(), "{tag} 扫描阶段 kept == 产出条数");
         assert_eq!(counts.rows, counts.kept + counts.dropped, "{tag} rows == kept + dropped");
@@ -3798,7 +3798,7 @@ mod tests {
             "{} 名字非空比例 {nonempty_name_pct:.3}% 落在 [99,100] 之外",
             case.file
         );
-        let our_ng_pct = 100.0 * summary.newgan as f64 / total as f64;
+        let our_ng_pct = 100.0 * summary.newgen as f64 / total as f64;
         assert!(
             (our_ng_pct - case.newgen_pct).abs() <= 1.0,
             "{} 新生占比 {our_ng_pct:.3}% 偏离全量基线 {} 超过 1pp",
@@ -3864,7 +3864,7 @@ mod tests {
             if t.sec_nat.is_empty() && !p.sec_nat.is_empty() {
                 nation2_fp += 1;
             }
-            if t.uid.starts_with(NEWGAN_UID_PREFIX) {
+            if t.uid.starts_with(NEWGEN_UID_PREFIX) {
                 truth_ng_judged += 1;
             }
             feed_columns(p, t, &mut cols);

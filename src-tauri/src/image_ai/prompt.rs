@@ -4,7 +4,7 @@
 //! 随 `PromptTemplate::pools` 落盘、即改即生效；各池为空时逐组回落内置默认模板的同名结构
 //! （[`BUILTIN_POOLS`]），手建模板不写也能跑。
 
-use rand::Rng;
+use rand::RngExt;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -21,6 +21,10 @@ pub struct RenderOutcome {
     pub text: String,
     /// 既无 vars 值、又无默认值的占位符键名（无数据源时出现即需用户手工处理）。
     pub missing: Vec<String>,
+    /// 用了模板默认值兜底的占位符键名（vars 里没有这个键，但模板写了 `|默认值`）。
+    /// **不拦生成**，只用于给用户一条低强度提示：提示词里那些「效力于职业联赛」之类的
+    /// 说法并非来自名单，而是模板兜底——分辨不出哪些是装饰、哪些是事实，就把事实交给用户看。
+    pub defaulted: Vec<String>,
 }
 
 /// 渲染模板正文：`{{key}}` 展开为 vars 中的值，`{{key|默认值}}` 在 vars 缺该键时展开为
@@ -29,11 +33,15 @@ pub struct RenderOutcome {
 /// - `body`：模板正文，占位符的键名与默认值先 trim；
 /// - `vars`：模板变量表（通常由 build_vars 构建）。
 ///
-/// 既无变量值又无默认值的占位符展开为空串，键名去重后按首次出现顺序计入 missing，
-/// 供前端提示手工补全。
+/// **只有既无变量值又无默认值**的占位符才算 missing（展开为空串，键名去重后按首次出现顺序
+/// 计入，供前端提示手工补全）。有默认值的占位符展开成默认值即已填充——例如基础名单没有
+/// `career` 时，`{{career|效力于职业联赛}}` 用默认值兜底，绝不能因此拦下生成/入队。
+/// 但「不拦」不等于「不说」：用默认值兜底的键另记进 defaulted，前端据此给一条非阻断提示——
+/// 否则每名球员的提示词里都会凭空出现「效力于职业联赛」，用户无从知道那不是名单里的事实。
 pub fn render(body: &str, vars: &HashMap<String, String>) -> RenderOutcome {
     let mut out = String::new();
     let mut missing: Vec<String> = Vec::new();
+    let mut defaulted: Vec<String> = Vec::new();
     let bytes = body.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
@@ -48,8 +56,13 @@ pub fn render(body: &str, vars: &HashMap<String, String>) -> RenderOutcome {
                     Some(v) => out.push_str(v),
                     None => {
                         out.push_str(&default);
-                        if !missing.iter().any(|m| m == key) {
-                            missing.push(key.to_string());
+                        // 有默认值 = 已填充（展开成默认值），不算缺失；但要记进 defaulted 供提示。
+                        if default.is_empty() {
+                            if !missing.iter().any(|m| m == key) {
+                                missing.push(key.to_string());
+                            }
+                        } else if !defaulted.iter().any(|d| d == key) {
+                            defaulted.push(key.to_string());
                         }
                     }
                 }
@@ -61,7 +74,7 @@ pub fn render(body: &str, vars: &HashMap<String, String>) -> RenderOutcome {
         out.push(ch);
         i += ch.len_utf8();
     }
-    RenderOutcome { text: out, missing }
+    RenderOutcome { text: out, missing, defaulted }
 }
 
 // ===================== 词库与码值映射（内容在模板里，代码只留「出厂默认」的读取口） ==================================
@@ -452,26 +465,46 @@ mod tests {
 
     #[test]
     fn render_expands_defaults_and_preserves_edge_inputs() {
-        // 展开：命中变量用变量值；缺变量有默认值用默认值、无默认值报缺失（去重、按首次出现序）。
+        // 展开：命中变量用变量值；缺变量但**有默认值**用默认值（已填充，不算缺失）；无默认值才报缺失。
         let r = render(
             "一名{{ethnicity}}球员，{{age}}岁",
             &vars(&[("ethnicity", "东亚"), ("age", "18")]),
         );
         assert_eq!(r.text, "一名东亚球员，18岁");
         assert!(r.missing.is_empty());
+        assert!(r.defaulted.is_empty(), "全部命中变量：没有走默认值的键");
         let r = render("{{hairLength|短发}}的{{name|球员}}", &vars(&[]));
         assert_eq!(r.text, "短发的球员");
-        assert_eq!(r.missing, vec!["hairLength", "name"]);
+        assert!(
+            r.missing.is_empty(),
+            "有默认值即已填充，不得报缺失（否则基础名单的 {{career|…}} 会误拦生成）"
+        );
+        assert_eq!(
+            r.defaulted,
+            vec!["hairLength", "name"],
+            "用默认值兜底的键要另记一份，前端据此给非阻断提示（这些说法不是名单里的事实）"
+        );
         let r = render("{{legacy}}{{legacy|旧}}", &vars(&[]));
         assert_eq!(r.text, "旧");
         assert_eq!(r.missing, vec!["legacy"], "同一缺失键只计一次");
+        assert_eq!(r.defaulted, vec!["legacy"], "同一键只记一次，且 missing/defaulted 互不串");
         // 手写模板常带空格：占位符两侧空白不得导致查不中变量、或残留在展开结果里。
         let r = render("{{ age | 18 }}", &vars(&[]));
         assert_eq!(r.text, "18");
-        assert_eq!(r.missing, vec!["age"]);
+        assert!(r.missing.is_empty(), "带默认值不算缺失");
         let r = render("{{ age }}", &vars(&[("age", "24")]));
         assert_eq!(r.text, "24");
         assert!(r.missing.is_empty());
+        // 基础名单缺 career（拓展字段缺席）时，默认模板的 {{career|效力于职业联赛}} 必须能兜底：
+        // 「名单预览勾选后加入队列报占位符未填充：career」的回归用例。
+        let r = render("{{career|效力于职业联赛}}", &vars(&[]));
+        assert_eq!(r.text, "效力于职业联赛");
+        assert!(r.missing.is_empty(), "默认值兜底不得报缺失：{:?}", r.missing);
+        // 同理：职员空职位时 build_vars 不写 identity，默认模板的 {{identity|足球运动员}} 兜底，
+        // 「占位符未填充：identity」同样不得再被误报。
+        let r = render("{{identity|足球运动员}}", &vars(&[]));
+        assert_eq!(r.text, "足球运动员");
+        assert!(r.missing.is_empty(), "默认值兜底不得报缺失：{:?}", r.missing);
         // 半成品括号（编辑中被截断的 "{{"）与孤立 "}}"/"{" 一律按普通文本原样输出，不吞字符、不误报缺失。
         let r = render("只有 { 一个括号", &vars(&[]));
         assert_eq!(r.text, "只有 { 一个括号");

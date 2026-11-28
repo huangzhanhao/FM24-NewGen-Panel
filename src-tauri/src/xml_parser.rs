@@ -11,10 +11,10 @@
 //! 于是这里只留三类线索：畸形映射行的丢弃数、备份的创建与轮转清理、单人替换落空的具体原因。
 use crate::assets::CONFIG_TEMPLATE;
 use crate::json_store::write_atomic;
-use crate::rtf_scanner::NEWGAN_UID_PREFIX;
+use crate::rtf_scanner::NEWGEN_UID_PREFIX;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -46,6 +46,14 @@ pub fn record_from(ethnicity: &str, image: &str) -> String {
     } else {
         format!("{ethnicity}/{image}")
     }
+}
+
+/// 一条映射的完整记录行（写入与逐行替换共用的唯一格式）。
+fn record_line(uid: &str, pack: &str, image: &str) -> String {
+    format!(
+        r#"<record from="{}" to="graphics/pictures/person/{uid}/portrait"/>"#,
+        record_from(pack, image)
+    )
 }
 
 /// 解析 config.xml → 有序条目列表（保留文件里的出现顺序，不做去重）。
@@ -138,13 +146,7 @@ pub fn write_xml(data: &[MappingEntry], img_dir: &Path, save_backup: bool) -> Re
     // 把每条映射拼成一行 <record .../>。record_from 对非空 ethnicity 输出与旧版逐字节一致。
     let lines: Vec<String> = data
         .iter()
-        .map(|m| {
-            format!(
-                r#"<record from="{}" to="graphics/pictures/person/{}/portrait"/>"#,
-                record_from(&m.ethnicity, &m.image),
-                m.uid
-            )
-        })
+        .map(|m| record_line(&m.uid, &m.ethnicity, &m.image))
         .collect();
     // 与 v1 输出逐字节一致：行间 16 空格缩进。把模板里的 [players] 占位符换成所有行。
     let xml = CONFIG_TEMPLATE.replace("[players]", &lines.join("\n                "));
@@ -181,57 +183,42 @@ pub fn single_replacement(
     let text = fs::read_to_string(&config_path).map_err(|e| e.to_string())?;
     // target 是要定位的片段（根据 UID 拼出）；new_line 是替换后的完整行（record_from 兼容平铺 pack=""）。
     let target = format!(r#"to="graphics/pictures/person/{uid}/portrait""#);
-    let new_line = format!(
-        r#"<record from="{}" to="graphics/pictures/person/{uid}/portrait"/>"#,
-        record_from(pack, image),
-    );
-    // 【逐行原样复制，只换命中的那一行】不能用 `text.lines()` + `join("\n")`：lines() 会把 CRLF
-    // 里的 \r 剥掉，重排时整份文件就从 CRLF 变成 LF——那是一次与「换一张脸」毫无关系的全文改写。
-    // split_inclusive 连行尾一起吃下来，未命中的行按原始字节回填，末行没有换行符也照旧。
-    let mut replaced = false;
-    let mut out = String::with_capacity(text.len());
-    for raw in text.split_inclusive('\n') {
-        let line = raw.trim_end_matches(['\r', '\n']);
-        if !replaced && line.contains(&target) {
-            out.push_str(&new_line);
-            out.push_str(&raw[line.len()..]); // 沿用这一行原本的换行风格（\r\n / \n / 行尾无换行）
-            replaced = true;
-        } else {
-            out.push_str(raw);
-        }
-    }
-    if !replaced {
-        if !insert_missing {
-            // 文件在、但整表没有该 UID 的映射行（多为 UID 填错，或该球员本就不在本次映射里）。
-            // 不改文件、也不打备份：原来这条路径会照样重写整份文件，还白占一个备份轮转槽位，
-            // 同时命令层那条「单人换脸 X → Y」的 INFO 会误报成改成了。
-            log::warn!(
+    let new_line = record_line(uid, pack, image);
+    let out = match replace_line_in_text(&text, &target, &new_line) {
+        Some(out) => out,
+        None => {
+            if !insert_missing {
+                // 文件在、但整表没有该 UID 的映射行（多为 UID 填错，或该球员本就不在本次映射里）。
+                // 不改文件、也不打备份：原来这条路径会照样重写整份文件，还白占一个备份轮转槽位，
+                // 同时命令层那条「单人换脸 X → Y」的 INFO 会误报成改成了。
+                log::warn!(
+                    target: "xml",
+                    "单人替换未命中：config.xml 中没有 UID {uid} 的映射行，文件未改动（{}）",
+                    config_path.display()
+                );
+                return Ok(false);
+            }
+            // 追加一条：生成图要落进还没有映射的球员时走这里。
+            let Some(appended) = append_record_line(&text, &new_line) else {
+                log::warn!(
+                    target: "xml",
+                    "无法新增映射：config.xml 找不到 </list> / </records> 结束标签（{}）",
+                    config_path.display()
+                );
+                return Ok(false);
+            };
+            if save_backup {
+                backup_rotation(&config_path, img_dir)?;
+            }
+            write_atomic(&config_path, appended).map_err(|e| e.to_string())?;
+            log::info!(
                 target: "xml",
-                "单人替换未命中：config.xml 中没有 UID {uid} 的映射行，文件未改动（{}）",
+                "config.xml 中没有 UID {uid} 的映射行，已新增一条：{new_line}（{}）",
                 config_path.display()
             );
-            return Ok(false);
+            return Ok(true);
         }
-        // 追加一条：生成图要落进还没有映射的球员时走这里。
-        let Some(appended) = append_record_line(&text, &new_line) else {
-            log::warn!(
-                target: "xml",
-                "无法新增映射：config.xml 找不到 </list> / </records> 结束标签（{}）",
-                config_path.display()
-            );
-            return Ok(false);
-        };
-        if save_backup {
-            backup_rotation(&config_path, img_dir)?;
-        }
-        write_atomic(&config_path, appended).map_err(|e| e.to_string())?;
-        log::info!(
-            target: "xml",
-            "config.xml 中没有 UID {uid} 的映射行，已新增一条：{new_line}（{}）",
-            config_path.display()
-        );
-        return Ok(true);
-    }
+    };
     if save_backup {
         backup_rotation(&config_path, img_dir)?;
     }
@@ -239,11 +226,192 @@ pub fn single_replacement(
     Ok(true)
 }
 
-/// 在映射表末尾追加一行记录：插在 `</list>`（FM 正式格式的 `<record><list id="maps">`）
-/// 或 `</records>`（旧版/测试格式）所在行之前。
-/// 缩进沿用最后一条 `<record …/>`；换行沿用文件现有风格（CRLF 保持 CRLF，不整份改写）。
-/// 找不到结束标签时返回 None —— 调用方按未命中处理，绝不盲写。
-fn append_record_line(text: &str, new_line: &str) -> Option<String> {
+/// 在文本里定位 `target` 片段所在的第一处命中行，整行换成 `new_line`（沿用该行原有的换行风格）；
+/// 未命中返回 None。single_replacement（单条，文件级）用。
+///
+/// 【逐行原样复制，只换命中的那一行】不能用 `text.lines()` + `join("\n")`：lines() 会把 CRLF
+/// 里的 \r 剥掉，重排时整份文件就从 CRLF 变成 LF——那是一次与「换一张脸」毫无关系的全文改写。
+/// split_inclusive 连行尾一起吃下来，未命中的行按原始字节回填，末行没有换行符也照旧。
+fn replace_line_in_text(text: &str, target: &str, new_line: &str) -> Option<String> {
+    let mut replaced = false;
+    let mut out = String::with_capacity(text.len());
+    for raw in text.split_inclusive('\n') {
+        let line = raw.trim_end_matches(['\r', '\n']);
+        if !replaced && line.contains(target) {
+            out.push_str(new_line);
+            out.push_str(&raw[line.len()..]); // 沿用这一行原本的换行风格（\r\n / \n / 行尾无换行）
+            replaced = true;
+        } else {
+            out.push_str(raw);
+        }
+    }
+    replaced.then_some(out)
+}
+
+/// 在一段文本里找第一个命中映射表的 `to=".../uid/portrait"` 属性，返回 (uid, 该 uid 的最后一条新记录行)。
+/// 只做切片查找，不分配；`targets` 的 key 就是完整属性串（含两侧引号），与旧实现 `line.contains(target)` 同口径。
+fn first_target<'a>(
+    text: &str,
+    targets: &'a HashMap<String, (&'a str, String)>,
+) -> Option<(&'a str, &'a str)> {
+    let mut search = 0;
+    while let Some(rel) = text[search..].find("to=\"") {
+        let start = search + rel;
+        let value_start = start + 4; // "to=\"" 的长度
+        let Some(end_rel) = text[value_start..].find('"') else { return None };
+        let end = value_start + end_rel + 1; // 含结尾引号
+        if let Some((uid, new_line)) = targets.get(&text[start..end]) {
+            return Some((*uid, new_line.as_str()));
+        }
+        search = end;
+    }
+    None
+}
+
+/// 改一行：把行内**每一个**命中本批次目标的 `<record …/>` 元素整段换成新记录行，
+/// 其余内容（前导缩进、同一行上的其他映射、行尾空白）逐字节保留；没有目标返回 None。
+///
+/// 【为什么按元素改而不是整行替换】正常文件一行一条记录，两种做法结果逐字节相同；
+/// 但手工编辑过的文件可能把多条记录挤在一行——整行替换会把同行的其他映射一起删掉，
+/// 而「只认第一条、剩下的当缺失追加」又会在表尾造出同一 UID 的重复记录。
+/// 按元素改则各改各的，一条记录都不牵连。
+fn rewrite_line<'a>(
+    line: &str,
+    targets: &'a HashMap<String, (&'a str, String)>,
+    found: &mut HashSet<&'a str>,
+) -> Option<String> {
+    const OPEN: &str = "<record";
+    let mut out = String::with_capacity(line.len());
+    let mut cursor = 0; // line 已复制到哪一位
+    let mut search = 0;
+    let mut hit = false;
+    while let Some(rel) = line[search..].find(OPEN) {
+        let start = search + rel;
+        let after = &line[start + OPEN.len()..];
+        // 只认 `<record …/>` 元素本身；`<records>` 这类容器标签跳过（名字前缀相同）。
+        if !(after.starts_with(' ') || after.starts_with('\t') || after.starts_with('>') || after.starts_with('/')) {
+            search = start + OPEN.len();
+            continue;
+        }
+        let Some(end_rel) = line[start..].find("/>") else { break };
+        let end = start + end_rel + 2; // 含 "/>"
+        if let Some((uid, new_line)) = first_target(&line[start..end], targets) {
+            if found.insert(uid) {
+                out.push_str(&line[cursor..start]);
+                out.push_str(new_line);
+                cursor = end;
+                hit = true;
+            }
+        }
+        search = end;
+    }
+    if !hit {
+        return None;
+    }
+    out.push_str(&line[cursor..]);
+    Some(out)
+}
+
+/// 批量改写 config.xml：一次读入，**一遍**扫描改行，缺失 UID 统一插入一次，**一次**备份、**一次**写回。
+/// 【为什么不是逐条 replace_line_in_text】那样每条都要复制整份文本（O(N×F)，10 MB × 500 条
+/// 即 GB 级内存拷贝与数百次大字符串分配）；这里先建 uid → 目标行映射，再逐行查表改写，
+/// 缺失项合并成一块插入。总复杂度 O(F + N)，内存只多一份输出串（加一次插入复制）。
+/// 【语义与逐条一致】同一 UID 重复出现时按最后一次的映射写；文件中重复出现只改第一处；
+/// 缺失项按首次出现顺序追加；返回与 `entries` 同序的 true/false（true = 命中改写或已追加）。
+pub fn replace_many_lines(
+    img_dir: &Path,
+    entries: &[(String, String, String)], // (uid, pack, image)
+    save_backup: bool,
+) -> Result<Vec<bool>, String> {
+    // 空批次先返回：不必为「什么都不改」读一遍几十 MB 的 config.xml。
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+    let config_path = img_dir.join("config.xml");
+    if !config_path.is_file() {
+        log::warn!(
+            target: "xml",
+            "批量替换跳过：头像包内没有 config.xml，无从改起（{}）",
+            config_path.display()
+        );
+        return Ok(entries.iter().map(|_| false).collect());
+    }
+    let text = fs::read_to_string(&config_path).map_err(|e| e.to_string())?;
+    // 建表：target → (uid, 最后一条新记录行)；同时记录 uid 首次出现顺序（追加顺序）与最后映射。
+    let mut targets: HashMap<String, (&str, String)> = HashMap::with_capacity(entries.len());
+    let mut first_order: Vec<&str> = Vec::new();
+    let mut last: HashMap<&str, (&str, &str)> = HashMap::with_capacity(entries.len());
+    for (uid, pack, image) in entries {
+        let uid = uid.as_str();
+        if !last.contains_key(uid) {
+            first_order.push(uid);
+        }
+        last.insert(uid, (pack.as_str(), image.as_str()));
+        let target = format!(r#"to="graphics/pictures/person/{uid}/portrait""#);
+        targets.insert(target, (uid, record_line(uid, pack, image)));
+    }
+    // 追加的缩进/换行取「批次前」原文件的风格；后续改行不改变结束标签，故插入点仍成立。
+    let append_style = append_style(&text);
+    // 一遍扫描：行内每个命中目标各改一处（同一 UID 只改第一次出现，见 rewrite_line）。
+    let mut out = String::with_capacity(text.len());
+    let mut found: HashSet<&str> = HashSet::with_capacity(entries.len());
+    for raw in text.split_inclusive('\n') {
+        let line = raw.trim_end_matches(['\r', '\n']);
+        if let Some(rewritten) = rewrite_line(line, &targets, &mut found) {
+            out.push_str(&rewritten);
+            out.push_str(&raw[line.len()..]); // 沿用该行原本的换行风格
+            continue;
+        }
+        out.push_str(raw);
+    }
+    // 缺失 UID：按首次出现顺序合并成一块，一次插入；找不到结束标签则全部记未命中（与旧实现一致）。
+    let missing: Vec<&str> = first_order
+        .iter()
+        .copied()
+        .filter(|uid| !found.contains(uid))
+        .collect();
+    let mut appended_ok = true;
+    if !missing.is_empty() {
+        let new_lines: Vec<String> = missing
+            .iter()
+            .map(|uid| {
+                let (pack, image) = last.get(*uid).expect("missing uid 必在 last 表中");
+                record_line(uid, pack, image)
+            })
+            .collect();
+        match append_style {
+            Some((indent, nl)) => {
+                let refs: Vec<&str> = new_lines.iter().map(String::as_str).collect();
+                match insert_record_lines(&out, &refs, &indent, nl) {
+                    Some(t) => out = t,
+                    None => appended_ok = false,
+                }
+            }
+            None => appended_ok = false,
+        }
+    }
+    // 结果按原 entries 顺序：命中改写的、以及（成功追加的）缺失 UID 都为 true。
+    let mut ok = found;
+    if appended_ok {
+        ok.extend(missing.iter().copied());
+    }
+    let changed = !ok.is_empty();
+    let results = entries
+        .iter()
+        .map(|(uid, _, _)| ok.contains(uid.as_str()))
+        .collect();
+    if changed {
+        if save_backup {
+            backup_rotation(&config_path, img_dir)?;
+        }
+        write_atomic(&config_path, out).map_err(|e| e.to_string())?;
+    }
+    Ok(results)
+}
+
+/// 追加插入的排版信息：缩进沿用最后一条 `<record …/>`，换行沿用文件现有风格（CRLF 保持 CRLF）。
+/// 找不到结束标签（`</list>` / `</records>`）返回 None —— 调用方按未命中处理，绝不盲写。
+fn append_style(text: &str) -> Option<(String, &'static str)> {
     let anchor = text
         .rfind("</list>")
         .or_else(|| text.rfind("</records>"))?;
@@ -258,13 +426,40 @@ fn append_record_line(text: &str, new_line: &str) -> Option<String> {
                 .then(|| line[..line.len() - body.len()].to_string())
         })
         .unwrap_or_else(|| "                ".to_string());
-    let mut out = String::with_capacity(text.len() + new_line.len() + indent.len() + 2);
+    Some((indent, nl))
+}
+
+/// 把一批记录插到结束标签所在行之前（沿用给定缩进/换行），只复制一次文本。
+/// 批量替换用它合并插入缺失项，避免每个缺失 UID 各复制一遍全文。
+fn insert_record_lines(
+    text: &str,
+    new_lines: &[&str],
+    indent: &str,
+    nl: &str,
+) -> Option<String> {
+    let anchor = text
+        .rfind("</list>")
+        .or_else(|| text.rfind("</records>"))?;
+    let line_start = text[..anchor].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let extra: usize = new_lines
+        .iter()
+        .map(|line| indent.len() + line.len() + nl.len())
+        .sum();
+    let mut out = String::with_capacity(text.len() + extra);
     out.push_str(&text[..line_start]);
-    out.push_str(&indent);
-    out.push_str(new_line);
-    out.push_str(nl);
+    for line in new_lines {
+        out.push_str(indent);
+        out.push_str(line);
+        out.push_str(nl);
+    }
     out.push_str(&text[line_start..]);
     Some(out)
+}
+
+/// 在映射表末尾追加一行记录（单条入口，single_replacement 用）。
+fn append_record_line(text: &str, new_line: &str) -> Option<String> {
+    let (indent, nl) = append_style(text)?;
+    insert_record_lines(text, &[new_line], &indent, nl)
 }
 
 
@@ -317,7 +512,8 @@ pub fn rotate_backup(src: &Path, dir: &Path, prefix: &str) -> Result<PathBuf, St
 }
 
 /// config.xml 的写前备份（前缀 `config_backup`，落在头像包目录内）。
-fn backup_rotation(config_path: &Path, img_dir: &Path) -> Result<(), String> {
+/// `pub(crate)`：批次自动替换在「按快照归位 live」之前也要备份 live（那一步同样会覆盖它）。
+pub(crate) fn backup_rotation(config_path: &Path, img_dir: &Path) -> Result<(), String> {
     rotate_backup(config_path, img_dir, "config_backup").map(|_| ())
 }
 
@@ -444,8 +640,8 @@ pub fn resolve_avatar_path(img_dir: &Path, avatar: &str) -> Option<String> {
 
 /// 给 UID 补随机人前缀的辅助（查询缓存时兼容两种形态）。
 /// 同一球员 UID 在缓存里可能带 r- 也可能不带（随机人带、原生不带），返回两种形态都查一遍。
-pub fn with_newgan_prefix_variants(uid: &str) -> [String; 2] {
-    let prefixed = format!("{NEWGAN_UID_PREFIX}{uid}");
+pub fn with_newgen_prefix_variants(uid: &str) -> [String; 2] {
+    let prefixed = format!("{NEWGEN_UID_PREFIX}{uid}");
     [uid.to_string(), prefixed]
 }
 
@@ -480,7 +676,7 @@ mod tests {
     fn written_mapping_reparses_identically_in_order() {
         // 【写读等价性依据】write_xml 按**传入顺序**逐行写出，parse_xml_entries 又按**文件顺序**
         // 返回，所以「拿本次 mapping 直填快照缓存」与「回读刚写出的文件」结果逐条相同（顺序也相同）。
-        // 替换收尾省掉的正是那次回读（15 万行实测 1.4–1.5 s，且卡住按钮解禁）——
+        // 替换收尾省掉的正是那次回读（整表回读既慢又卡住按钮解禁）——
         // 这条断言就是那次省略的安全网：一旦 write/parse 的口径不再互逆，它会立刻失败。
         // data 覆盖平铺 / 种族目录 / 多级目录+点号词干三种形态。
         let dir = tempfile::tempdir().unwrap();
@@ -662,6 +858,134 @@ mod tests {
             ),
             "未命中的行被改动了"
         );
+    }
+
+    #[test]
+    fn replace_many_lines_replaces_appends_and_backs_up_once() {
+        // 批量语义：两条既有行被改写、一条新 uid 追加；未涉及的行逐字节不动；
+        // 备份恰有一份且内容 = 批次前状态（对照逐条 single_replacement：N 份备份互相轮转挤掉批次前状态）。
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("pack");
+        std::fs::create_dir_all(&pack).unwrap();
+        write_xml(
+            &[
+                MappingEntry { uid: "r-1001".into(), ethnicity: "Asian".into(), image: "a1".into() },
+                MappingEntry { uid: "r-1002".into(), ethnicity: "Asian".into(), image: "a2".into() },
+            ],
+            &pack,
+            false,
+        )
+        .unwrap();
+        let before = std::fs::read_to_string(pack.join("config.xml")).unwrap();
+        let entries = vec![
+            ("r-1001".to_string(), "MENA".to_string(), "m1".to_string()),
+            ("r-1009".to_string(), "MENA".to_string(), "m9".to_string()), // 不在表里 → 追加
+            ("r-1002".to_string(), "SpanMed".to_string(), "s2".to_string()),
+        ];
+        let results = replace_many_lines(&pack, &entries, true).unwrap();
+        assert_eq!(results, vec![true, true, true]);
+        let parsed = parse_xml(&pack.join("config.xml")).unwrap();
+        assert_eq!(parsed["r-1001"].image, "m1");
+        assert_eq!(parsed["r-1009"].image, "m9", "新 uid 应被追加");
+        assert_eq!(parsed["r-1002"].image, "s2");
+        // 恰一份备份，内容即批次前状态。
+        let backups: Vec<_> = std::fs::read_dir(&pack)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("config_backup_"))
+            .collect();
+        assert_eq!(backups.len(), 1, "批量改写只该打一份备份");
+        assert_eq!(std::fs::read_to_string(backups[0].path()).unwrap(), before);
+    }
+
+    #[test]
+    fn replace_many_lines_last_mapping_wins_and_appends_each_uid_once() {
+        // 与旧逐条实现同语义：同一 UID 多次出现按最后一次映射写；缺失 UID 只追加一行。
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("pack");
+        std::fs::create_dir_all(&pack).unwrap();
+        write_xml(
+            &[MappingEntry {
+                uid: "r-2000472001".into(),
+                ethnicity: "Asian".into(),
+                image: "old".into(),
+            }],
+            &pack,
+            false,
+        )
+        .unwrap();
+        let entries = vec![
+            ("r-2000472001".to_string(), "P1".to_string(), "first".to_string()),
+            ("r-2000479999".to_string(), "P2".to_string(), "new9".to_string()),
+            ("r-2000472001".to_string(), "P3".to_string(), "last".to_string()),
+            ("r-2000479999".to_string(), "P4".to_string(), "new9b".to_string()),
+        ];
+        let results = replace_many_lines(&pack, &entries, false).unwrap();
+        assert_eq!(results, vec![true, true, true, true]);
+        let parsed = parse_xml(&pack.join("config.xml")).unwrap();
+        assert_eq!(parsed["r-2000472001"].ethnicity, "P3");
+        assert_eq!(parsed["r-2000472001"].image, "last");
+        assert_eq!(parsed["r-2000479999"].ethnicity, "P4");
+        assert_eq!(parsed["r-2000479999"].image, "new9b");
+        // 缺失 UID 只追加一行（重复 entries 不重复追加）。
+        let text = std::fs::read_to_string(pack.join("config.xml")).unwrap();
+        assert_eq!(
+            text.matches(r#"to="graphics/pictures/person/r-2000479999/portrait""#).count(),
+            1
+        );
+        assert_eq!(
+            text.matches(r#"to="graphics/pictures/person/r-2000472001/portrait""#).count(),
+            1
+        );
+    }
+
+    #[test]
+    fn replace_many_lines_rewrites_every_record_on_a_shared_line() {
+        // 手工编辑过的文件可能把多条记录挤在一行：命中目标各改各的，同行无关记录原样保留；
+        // 不能「一行只认第一条」——那会把第二条当缺失，在表尾追加出同一 UID 的重复行。
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("pack");
+        std::fs::create_dir_all(&pack).unwrap();
+        let shared = concat!(
+            "<records>\n",
+            r#"  <record from="old1" to="graphics/pictures/person/r-1001/portrait"/><record from="keep" to="graphics/pictures/person/r-7777/portrait"/>"#,
+            "\n",
+            r#"  <record from="old2" to="graphics/pictures/person/r-1002/portrait"/>"#,
+            "\n",
+            "</records>\n",
+        );
+        std::fs::write(pack.join("config.xml"), shared).unwrap();
+        let entries = vec![
+            ("r-1001".to_string(), "MENA".to_string(), "m1".to_string()),
+            ("r-1002".to_string(), "MENA".to_string(), "m2".to_string()),
+        ];
+        let results = replace_many_lines(&pack, &entries, false).unwrap();
+        assert_eq!(results, vec![true, true]);
+        let text = std::fs::read_to_string(pack.join("config.xml")).unwrap();
+        assert!(text.contains(r#"from="MENA/m1""#), "同行第一条没改：{text}");
+        assert!(text.contains(r#"from="MENA/m2""#), "第二条（独立行）没改：{text}");
+        assert!(text.contains(r#"from="keep""#), "同行无关记录必须原样保留：{text}");
+        assert!(!text.contains("old1") && !text.contains("old2"), "旧映射残留：{text}");
+        assert_eq!(
+            text.matches(r#"person/r-1001/portrait"#).count(),
+            1,
+            "同一 UID 不得出现两行（表尾追加了重复记录）：{text}"
+        );
+        assert_eq!(text.matches(r#"person/r-1002/portrait"#).count(), 1);
+        assert_eq!(text.lines().count(), 4, "不该插入新行：{text}");
+    }
+
+    #[test]
+    fn replace_many_lines_without_config_reports_all_missed() {
+        // 包里没有 config.xml：逐条报未命中，不创建任何文件。
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("pack");
+        std::fs::create_dir_all(&pack).unwrap();
+        let entries = vec![("r-1".to_string(), "A".to_string(), "a.png".to_string())];
+        let results = replace_many_lines(&pack, &entries, true).unwrap();
+        assert_eq!(results, vec![false]);
+        assert!(!pack.join("config.xml").exists());
+        assert_eq!(std::fs::read_dir(&pack).unwrap().count(), 0, "不该打出备份");
     }
 
     #[test]

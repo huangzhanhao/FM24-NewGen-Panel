@@ -169,7 +169,7 @@ impl ImageGenError {
 
     /// 把文案里可能回显的 API Key 抹成 `[redacted]`。
     /// 【为什么需要】厂商 401 响应常把被拒的 Key 抄进 message，而文案会写进
-    /// data/newgan.log；用户贴日志求助等于把 Key 公开。Key 含引号/反斜杠时日志里可能是
+    /// data/newgen-panel.log；用户贴日志求助等于把 Key 公开。Key 含引号/反斜杠时日志里可能是
     /// JSON 转义形态，两种拼写都要换。
     pub fn scrub(&mut self, key: &str) {
         let key = key.trim();

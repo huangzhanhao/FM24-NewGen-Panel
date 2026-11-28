@@ -268,7 +268,7 @@ impl ProfileManager {
         }
         // 【目录名闸门】存档名会直接当作 <user_dir> 下的子目录名用（档配置与档景快照都存在里面），
         // 所以 `..` 这类名字必须拒在入口：若放过去，删除该存档时会拿 user_dir/.. 去 remove_dir_all，
-        // 整个便携数据目录（全部存档、快照、规则、日志）一次清光且不可恢复。
+        // 整个应用数据目录（全部存档、快照、规则、日志）一次清光且不可恢复。
         if !crate::paths::is_safe_profile_name(name) {
             self.log(
                 log::Level::Warn,
@@ -885,7 +885,7 @@ mod tests {
     #[test]
     fn dot_profile_name_never_wipes_the_data_dir() {
         // 【CRITICAL 回归】存档名要当作 <user_dir> 下的子目录名用，`..` 一度让「删除存档」拿着
-        // user_dir/.. 去 remove_dir_all，整个便携数据目录（全部存档、快照、规则、日志）一次清光。
+        // user_dir/.. 去 remove_dir_all，整个应用数据目录（全部存档、快照、规则、日志）一次清光。
         let dir = data_dir();
         let user = dir.path().join(".user");
         fs::create_dir_all(&user).unwrap();

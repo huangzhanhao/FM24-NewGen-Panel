@@ -29,7 +29,7 @@ use crate::image_ai::types::{
     from_http_status, Capabilities, GenRequest, ImageGenError, ModelInfo, ProviderConfig,
     ProviderKind,
 };
-use rand::Rng; // 随机 seed：rand::rng().random::<u64>()（显式导入 trait）
+use rand::RngExt; // 随机 seed：rand::rng().random::<u64>()（显式导入 trait）
 use serde_json::Value;
 use std::future::Future;
 use std::pin::Pin;
@@ -157,7 +157,7 @@ pub(crate) fn build_workflow(req: &GenRequest) -> Value {
                 "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0,
                 "model": ["1", 0], "positive": ["2", 0], "negative": ["3", 0], "latent_image": ["4", 0]}},
             "6": {"class_type": "VAEDecode", "inputs": {"samples": ["5", 0], "vae": ["1", 2]}},
-            "7": {"class_type": "SaveImage", "inputs": {"filename_prefix": "newgan", "images": ["6", 0]}}
+            "7": {"class_type": "SaveImage", "inputs": {"filename_prefix": "newgen", "images": ["6", 0]}}
         }
     })
 }

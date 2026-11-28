@@ -23,7 +23,7 @@ pub(crate) mod unknown;
 use crate::facepack_scanner::{PackLayout, PackScan};
 use crate::json_store::{self, LoadError};
 use crate::rtf_scanner::PlayerRecord;
-use rand::Rng;
+use rand::RngExt;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -366,7 +366,7 @@ mod tests {
     use super::*;
 
     /// 真实头像包冒烟测试（`#[ignore]`，CI 不跑、未设环境变量时自动跳过）。用法：
-    /// `NEWGAN_REAL_PACK_DIR=<包根> cargo test --manifest-path src-tauri/Cargo.toml real_pack_smoke -- --ignored --nocapture`
+    /// `NEWGEN_REAL_PACK_DIR=<包根> cargo test --manifest-path src-tauri/Cargo.toml real_pack_smoke -- --ignored --nocapture`
     ///
     /// 全链路验证 scan → classify → 标准三抽图（233 国 × 11 码）。硬断言仅两条：
     /// 每人抽到图、抽中的图在包里真实存在（from 不带扩展名，逐个试图片扩展名）；
@@ -376,8 +376,8 @@ mod tests {
     fn real_pack_smoke_scan_classify_pick() {
         use super::standard3::Candidates;
         use crate::xml_parser::record_from;
-        let Some(pack) = std::env::var_os("NEWGAN_REAL_PACK_DIR") else {
-            eprintln!("未设 NEWGAN_REAL_PACK_DIR，跳过真实包冒烟测试");
+        let Some(pack) = std::env::var_os("NEWGEN_REAL_PACK_DIR") else {
+            eprintln!("未设 NEWGEN_REAL_PACK_DIR，跳过真实包冒烟测试");
             return;
         };
         let pack = pack.to_string_lossy().to_string();

@@ -6,7 +6,7 @@ use super::{filter_pools, pick_from_pools_flat, PickRule, PickedImage, Pools, Ru
 use crate::json_store;
 use crate::rtf_scanner::PlayerRecord;
 use crate::xml_parser::record_from;
-use rand::Rng;
+use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

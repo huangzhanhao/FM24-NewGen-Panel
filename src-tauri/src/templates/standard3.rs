@@ -12,7 +12,7 @@ use super::{
 use crate::json_store;
 use crate::rtf_scanner::{PersonKind, PlayerRecord};
 use crate::xml_parser::record_from;
-use rand::Rng;
+use rand::RngExt;
 use serde::de::{self, Deserializer};
 use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};

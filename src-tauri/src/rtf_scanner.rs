@@ -55,7 +55,7 @@ use std::sync::Arc;
 
 /// 随机人 UID 的固定前缀。Replace 流程和前端都靠它区分随机人记录和原生记录，修改这个前缀会造成
 /// 不兼容的破坏性变更。
-pub const NEWGAN_UID_PREFIX: &str = "r-";
+pub const NEWGEN_UID_PREFIX: &str = "r-";
 
 /// FM 中文导出在按列宽折行时会混入的不可见字符（U+200B），必须在切分前去掉。
 const ZERO_WIDTH_SPACE: &str = "\u{200b}";
@@ -72,7 +72,7 @@ const DROP_LOG_MAX: usize = 50;
 
 /// 随机人标志的正面取值。实测取值有“是/否”（中文导出）和“Yes/No”（英文导出）；这里用包含匹配而
 /// 不是完全相等，是为了容忍值前后可能带的修饰文字。
-const NEWGAN_FLAGS: [&str; 2] = ["是", "Yes"];
+const NEWGEN_FLAGS: [&str; 2] = ["是", "Yes"];
 
 /// 基础名单的列数，同时也是拓展名单中与它完全相同的前 7 列的长度。
 const BASIC_FIELD_COUNT: usize = 7;
@@ -101,7 +101,7 @@ const ETHNICITY_COL: usize = 7;
 // 只在字段校验和组装记录时取值。
 const EXT_SKIN_COL: usize = 8;
 const EXT_AVATAR_COL: usize = 9; // 头像列。FM 的图片列，导出时为空文本
-const EXT_NEWGAN_FLAG_COL: usize = 10; // “是新生球员”，值为 是/否 或 Yes/No；判断格式时也看这一列
+const EXT_NEWGEN_FLAG_COL: usize = 10; // “是新生球员”，值为 是/否 或 Yes/No；判断格式时也看这一列
 const EXT_GENDER_COL: usize = 11;
 const EXT_AGE_COL: usize = 12;
 const EXT_HEIGHT_COL: usize = 13;
@@ -201,7 +201,7 @@ pub fn person_kind(format: RtfFormat, gender: &str) -> PersonKind {
 #[serde(rename_all = "camelCase")]
 pub struct RosterSummary {
     pub total: usize,         // 名单总条数
-    pub newgan: usize,        // 随机人（r- 前缀）条数
+    pub newgen: usize,       // 随机人（r- 前缀）条数
     pub detailed: bool,       // 是否含拓展信息（拓展名单为 true）
     pub format: &'static str, // 格式中文名（RtfFormat::label，仅展示/日志）
     /// 格式协议码：RtfFormat 枚举自身的序列化值（camelCase 变体名），前端业务判定只认它。
@@ -214,9 +214,9 @@ impl RosterSummary {
     pub fn from_records(scanner: &RtfScanner, data: &[PlayerRecord]) -> Self {
         Self {
             total: data.len(),
-            newgan: data
+            newgen: data
                 .iter()
-                .filter(|p| p.uid.starts_with(NEWGAN_UID_PREFIX))
+                .filter(|p| p.uid.starts_with(NEWGEN_UID_PREFIX))
                 .count(),
             detailed: data.iter().any(|p| p.detailed.is_some()),
             format: scanner.format.label(),
@@ -262,7 +262,7 @@ impl RosterCounts {
 pub struct DetailedInfo {
     pub skin_code: String,         // 肤色码（第 8 列）
     pub avatar: String,            // 头像列原文（第 9 列）；FM 的图片列导出时为空文本，照样原样保存
-    pub is_newgan: String, // 随机人标志原文（第 10 列）；不转成布尔值，因为译文写法随导出语言变化
+    pub is_newgen: String, // 随机人标志原文（第 10 列）；不转成布尔值，因为译文写法随导出语言变化
     pub gender: String,    // 性别原文（第 11 列），如 男/女、Male/Female
     pub age: String,       // 年龄（第 12 列）
     pub height: String,    // 身高（第 13 列）
@@ -517,7 +517,7 @@ impl RtfScanner {
                         _ => parse_ext_row(&cells, self.format, &self.nat),
                     };
                     // 过滤只看 uid：带 r- 前缀的就是随机人。
-                    if record.uid.starts_with(NEWGAN_UID_PREFIX) || !keep_only_newgen {
+                    if record.uid.starts_with(NEWGEN_UID_PREFIX) || !keep_only_newgen {
                         data.push(record);
                     } else {
                         // 追踪执行细节：逐行说明为何被过滤（Trace 级别默认被全局阈值挡住，不影响正常日志）。
@@ -675,10 +675,10 @@ fn header_format(header: &[String]) -> Result<RtfFormat, String> {
     if !ext_track {
         return Ok(RtfFormat::Basic);
     }
-    if !header_hit(&header[EXT_NEWGAN_FLAG_COL], &HEADER_FLAG.1) {
+    if !header_hit(&header[EXT_NEWGEN_FLAG_COL], &HEADER_FLAG.1) {
         return Err(format!(
             "RTF 格式不合法：表头第 10 列应为「{}」，实际「{}」",
-            HEADER_FLAG.0, header[EXT_NEWGAN_FLAG_COL]
+            HEADER_FLAG.0, header[EXT_NEWGEN_FLAG_COL]
         ));
     }
     if header_hit(&header[EXT_BASED_COL], &PLAYER_BASED_HEADERS) {
@@ -870,8 +870,8 @@ fn is_valid_nationality(value: &str, allow_empty: bool, nat: &NationalityTable) 
 }
 
 /// 判断是否为随机人：标志里包含“是”或“Yes”就是随机人（正向判断），uid 会加上 r- 前缀。
-fn is_newgan(flag: &str) -> bool {
-    NEWGAN_FLAGS.iter().any(|f| flag.contains(f))
+fn is_newgen(flag: &str) -> bool {
+    NEWGEN_FLAGS.iter().any(|f| flag.contains(f))
 }
 
 // ===================== 行解析（classify 通过后取列组装，不再重复校验） ===============================================
@@ -880,7 +880,7 @@ fn is_newgan(flag: &str) -> bool {
 /// 国籍两列就地查表转成三字码。
 fn parse_basic_row(cells: &[String], nat: &NationalityTable) -> PlayerRecord {
     PlayerRecord {
-        uid: format!("{NEWGAN_UID_PREFIX}{}", cells[UID_COL]),
+        uid: format!("{NEWGEN_UID_PREFIX}{}", cells[UID_COL]),
         primary_nat: resolve_nat(&cells[NAT_COL], nat),
         sec_nat: resolve_nat(&cells[SEC_NAT_COL], nat),
         name: cells[NAME_COL].clone(),
@@ -897,9 +897,9 @@ fn parse_basic_row(cells: &[String], nat: &NationalityTable) -> PlayerRecord {
 /// 放进 `extra_fields`；国籍两列就地查表转成三字码。
 fn parse_ext_row(cells: &[String], format: RtfFormat, nat: &NationalityTable) -> PlayerRecord {
     let is_player = format == RtfFormat::ExtPlayer;
-    let flag = cells[EXT_NEWGAN_FLAG_COL].as_str();
-    let uid = if is_newgan(flag) {
-        format!("{NEWGAN_UID_PREFIX}{}", cells[UID_COL])
+    let flag = cells[EXT_NEWGEN_FLAG_COL].as_str();
+    let uid = if is_newgen(flag) {
+        format!("{NEWGEN_UID_PREFIX}{}", cells[UID_COL])
     } else {
         cells[UID_COL].clone()
     };
@@ -915,7 +915,7 @@ fn parse_ext_row(cells: &[String], format: RtfFormat, nat: &NationalityTable) ->
         detailed: Some(DetailedInfo {
             skin_code: cells[EXT_SKIN_COL].clone(),
             avatar: cells[EXT_AVATAR_COL].clone(),
-            is_newgan: flag.to_string(),
+            is_newgen: flag.to_string(),
             club: cells[EXT_CLUB_COL].clone(),
             age: cells[EXT_AGE_COL].clone(),
             height: cells[EXT_HEIGHT_COL].clone(),
@@ -1247,7 +1247,7 @@ mod tests {
         let d = first.detailed.as_ref().unwrap();
         assert_eq!(d.skin_code, "5"); // 肤色第 8 列
         assert_eq!(d.avatar, ""); // 头像第 9 列（FM 图片列，恒空）
-        assert_eq!(d.is_newgan, "No"); // 是新生球员第 10 列
+        assert_eq!(d.is_newgen, "No"); // 是新生球员第 10 列
         assert_eq!(d.gender, "Male"); // 性别第 11 列
         assert_eq!(d.age, "54"); // 年龄第 12 列
         assert_eq!(d.height, "188 cm"); // 身高第 13 列
@@ -1632,7 +1632,7 @@ mod tests {
             let data = s.parse_roster(&f, false, &logger).unwrap();
             assert_eq!(data.len(), 1599, "{name}");
             assert!(
-                data.iter().all(|r| r.uid.starts_with(NEWGAN_UID_PREFIX)),
+                data.iter().all(|r| r.uid.starts_with(NEWGEN_UID_PREFIX)),
                 "{name}"
             );
             assert!(
@@ -1699,8 +1699,8 @@ mod tests {
             assert_eq!(d.rca, "121", "{name}");
             // 随机人（是/Yes）与非随机人（否/No）同时存在。
             assert!(
-                data.iter().any(|r| r.uid.starts_with(NEWGAN_UID_PREFIX))
-                    && data.iter().any(|r| !r.uid.starts_with(NEWGAN_UID_PREFIX)),
+                data.iter().any(|r| r.uid.starts_with(NEWGEN_UID_PREFIX))
+                    && data.iter().any(|r| !r.uid.starts_with(NEWGEN_UID_PREFIX)),
                 "{name}"
             );
         }

@@ -1,6 +1,6 @@
 //! 生成编排：准入校验 → 适配器取字节 → 四角裁圆角 → 临时文件落盘 → 画廊记录。
 
-use rand::Rng;
+use rand::RngExt;
 use std::fs;
 use std::path::Path;
 use std::time::Duration;

@@ -11,7 +11,7 @@ use crate::fm_parser::{hair_display, skin_display, valid_code};
 use crate::logger::LogSink;
 use crate::nationality::NationalityTable;
 use crate::rtf_scanner::{
-    DetailedInfo, PersonKind, PlayerRecord, RosterSummary, RtfFormat, NEWGAN_UID_PREFIX,
+    DetailedInfo, PersonKind, PlayerRecord, RosterSummary, RtfFormat, NEWGEN_UID_PREFIX,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -129,7 +129,7 @@ pub fn scan_running_game(
 
     let summary = RosterSummary {
         total: records.len(),
-        newgan: records.iter().filter(|r| r.uid.starts_with(NEWGAN_UID_PREFIX)).count(),
+        newgen: records.iter().filter(|r| r.uid.starts_with(NEWGEN_UID_PREFIX)).count(),
         detailed: true,
         format: "FM 游戏内存名单（球员+职员）",
         format_code: RtfFormat::ExtPlayer,
@@ -144,7 +144,7 @@ pub fn scan_running_game(
             summary.total,
             summary.total - staff,
             staff,
-            summary.newgan,
+            summary.newgen,
             layout.display
         ),
     );
@@ -455,7 +455,7 @@ impl GameProcess {
         let detailed = DetailedInfo {
             skin_code: skin_display(skin_raw, eth).to_string(),
             avatar: String::new(),
-            is_newgan: if newgen { "是".into() } else { "否".into() },
+            is_newgen: if newgen { "是".into() } else { "否".into() },
             gender: if female { "女".into() } else { "男".into() },
             age: (age > 0).then(|| age.to_string()).unwrap_or_default(),
             height: (height > 0).then(|| height.to_string()).unwrap_or_default(),
@@ -468,7 +468,7 @@ impl GameProcess {
             extra_fields: Vec::new(),
         };
         Some(PlayerRecord {
-            uid: if newgen { format!("{NEWGAN_UID_PREFIX}{uid}") } else { uid.to_string() },
+            uid: if newgen { format!("{NEWGEN_UID_PREFIX}{uid}") } else { uid.to_string() },
             primary_nat,
             sec_nat,
             name,

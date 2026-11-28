@@ -5,7 +5,7 @@
 //! `IMPLEMENTED_STANDARDS` 的拦截同样不经过它（那个拦截只针对 `PackLayout::Standard`）。
 use super::{sorted_unique, PickRule, PickedImage, SkipReason};
 use crate::rtf_scanner::PlayerRecord;
-use rand::Rng;
+use rand::RngExt;
 use std::collections::BTreeSet;
 
 /// 包根全部图片为一个单一池，完全随机抽图。

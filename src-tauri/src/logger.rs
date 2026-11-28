@@ -4,8 +4,8 @@
 //!   官方插件（tauri-plugin-log）负责：
 //!     ① log 门面：整个 Rust 生态（tauri / tao / wry 等依赖库）的日志统一汇入一处；
 //!     ② Stdout target：控制台输出（开发调试直读）；
-//!     ③ Folder target：滚动文件 newgan.log（10MB，滚动保留最近 3 份、文件名带日期）；
-//!        行格式经 Target::format 保持 v1 兼容（见 v1_line）。
+//!     ③ Folder target：滚动文件 newgen-panel.log（10MB，滚动保留最近 3 份、文件名带日期）；
+//!        行格式经 Target::format 保持 v1 的竖线分段结构（见 v1_line）。
 //!   官方生态没有、本模块自研补齐的：
 //!     ④ LogMemory 内存环形缓冲（1 万条）供前端 query_logs 分页回查——官方没有「回查历史」能力；
 //!     ⑤ mpsc 批量事件（100ms / 单批上限 500）推给前端 log:batch，避免逐条 IPC 卡顿。
@@ -23,7 +23,6 @@ use tauri::Emitter;
 const RING_MAX: usize = 10_000; // 内存环形缓冲最大条数
 
 // 级别口径对齐 Rust log 门面（Trace/Debug/Info/Warn/Error），
-// 显示串沿用 v1 拼写（WARN→WARNING）；旧表的 CRITICAL 无产生源，由 TRACE 接替。
 // 日志级别从低到高的固定顺序（用于「阈值过滤」：选 WARNING 则只看 WARNING 及以上）。
 pub const LEVELS: [&str; 5] = ["TRACE", "DEBUG", "INFO", "WARNING", "ERROR"];
 
@@ -43,9 +42,9 @@ pub fn level_label(level: log::Level) -> &'static str {
     }
 }
 
-/// v1 兼容的文件行格式。格式是「对等旧版 Python 日志」的契约，勿随意改动。
+/// 沿用 v1 的「竖线分隔 5 段」结构。
 pub fn v1_line(ts: &str, level: &str, module: &str, message: &str) -> String {
-    format!("| {ts} | NewGAN App | {level} | {module} | - {message}")
+    format!("| {ts} | FM24 NewGen Panel | {level} | {module} | - {message}")
 }
 
 // camelCase 序列化与前端 types.ts 对齐。
@@ -127,10 +126,10 @@ pub struct Logger {
 }
 
 impl Logger {
-    /// 创建日志门面：`data_dir` 决定日志文件路径（`<data_dir>/newgan.log`），
+    /// 创建日志门面：`data_dir` 决定日志文件路径（`<data_dir>/newgen-panel.log`），
     /// `memory` 为自研内存环形缓冲（`query` 回查历史用），须与 lib.rs 里那份 Arc 指向同一实例。
     pub fn new(data_dir: &Path, memory: Arc<LogMemory>) -> Self {
-        Self { path: data_dir.join("newgan.log"), memory }
+        Self { path: data_dir.join("newgen-panel.log"), memory }
     }
 
     /// 对外暴露日志文件路径。
@@ -211,9 +210,9 @@ mod tests {
 
     #[test]
     fn v1_line_format_is_stable() {
-        // 文件行格式是对等 v1 的契约：| 时间 | NewGAN App | 级别 | 模块 | - 正文
+        // 文件行格式沿用 v1 的竖线分段结构：| 时间 | 应用名 | 级别 | 模块 | - 正文
         let line = v1_line("2026-09-10 12:00:00", "WARNING", "replace", "测试消息");
-        assert_eq!(line, "| 2026-09-10 12:00:00 | NewGAN App | WARNING | replace | - 测试消息");
+        assert_eq!(line, "| 2026-09-10 12:00:00 | FM24 NewGen Panel | WARNING | replace | - 测试消息");
     }
 
     #[test]

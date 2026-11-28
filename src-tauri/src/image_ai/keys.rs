@@ -21,6 +21,9 @@ use std::sync::OnceLock;
 use super::types::{ProviderConfig, SealedKey};
 
 /// 派生主密钥的固定盐。改动等于作废所有已存 Key，非必要不动。
+/// 【禁止随应用改名一起改】盐里的 "NewGAN-Manager" 是历史品牌残留，但它是**密码学常量**：
+/// 改了它，用户已落盘的 Key 密文全部解不开（表现为「Key 明明填过却报未配置」）。
+/// 与日志文件名/应用标识那类可改的字符串不同，这一处必须原样保留。
 const KEY_SALT: &[u8] = b"NewGAN-Manager/image-ai/key-store/v1";
 
 /// AES-256-GCM 的 nonce 长度固定 12 字节。

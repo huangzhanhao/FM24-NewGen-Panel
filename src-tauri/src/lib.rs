@@ -1,6 +1,6 @@
 //! Tauri 应用装配：模块声明、插件与状态注册、命令登记。
 //!
-//! 【装配流程】run() 按固定次序装配：确定便携数据目录（日志 target 注册时就要用）→
+//! 【装配流程】run() 按固定次序装配：确定应用数据目录（日志 target 注册时就要用）→
 //! 注册插件（dialog / opener / 官方日志插件，日志第三路 target 接自研内存缓冲）→
 //! setup 里建目录、迁移旧版数据、编程式创建主窗口、装日志门面与 panic hook、
 //! 初始化 ProfileManager、导出标准规则默认文件、托管 AppState → 启动日志批推线程 →
@@ -36,32 +36,57 @@ use std::sync::{Arc, Mutex};
 use tauri::Manager; // app.handle() 取句柄（交给日志批推线程）
 use tauri_plugin_log::{fern, RotationStrategy, Target, TargetKind, TimezoneStrategy};
 
-/// 便携化数据目录：开发调试 → 项目根目录 data/；正式分发 → 可执行文件所在目录 data/
-/// （NSIS 以 currentUser 模式安装到用户可写目录，安装目录内可直接写数据）
+/// 应用数据目录：开发调试 → 项目根目录 data/；正式分发 → 各平台的用户数据目录。
 ///
-/// 传统应用把配置写到 C 盘 AppData，不方便携带。本项目把所有用户数据集中到程序旁边的
-/// data/ 目录，拷走整个文件夹就能带走全部配置。失败时返回中文错误描述（供前端弹窗）。
-fn portable_data_dir() -> Result<PathBuf, String> {
+/// 【为什么不再放可执行文件旁】正式产物并非总能落在用户可写位置：Linux .deb 的二进制在
+/// /usr/bin（普通用户无权建目录）、AppImage 挂在只读 squashfs、macOS 从 DMG 运行时所在卷
+/// 只读——在 exe 旁创建 data/ 会直接失败，而 setup 里 create_dir_all 失败即中止启动。
+/// 统一改用平台标准目录（普通用户恒可写，卸载重装数据不丢）：
+/// - Windows：%APPDATA%\{identifier}（漫游配置）
+/// - macOS：~/Library/Application Support/{identifier}
+/// - Linux：$XDG_DATA_HOME（缺省 ~/.local/share）/{identifier}
+///
+/// 目录名 `identifier` 由 run() 从 tauri Context 读取（与 tauri.conf.json 同一来源，
+/// 不再维护第二份常量）。失败时返回中文错误描述（供启动报错定位）。
+fn app_data_dir(identifier: &str) -> Result<PathBuf, String> {
     if cfg!(debug_assertions) {
         // 开发模式：CARGO_MANIFEST_DIR 指向 src-tauri，取其父级（项目根）再拼 data。
-        Path::new(env!("CARGO_MANIFEST_DIR"))
+        return Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .map(|root| root.join("data"))
-            .ok_or_else(|| "无法定位项目根目录".to_string())
-    } else {
-        // 正式模式：可执行文件所在目录再拼 data。
-        std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.join("data")))
-            .ok_or_else(|| "无法定位可执行文件目录".to_string())
+            .ok_or_else(|| "无法定位项目根目录".to_string());
     }
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .ok_or_else(|| "无法定位用户数据目录（%APPDATA% 缺失）".to_string())?
+    } else {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .ok_or_else(|| "无法定位用户数据目录（$HOME 缺失）".to_string())?;
+        if cfg!(target_os = "macos") {
+            home.join("Library").join("Application Support")
+        } else {
+            // Linux/XDG：规范规定相对路径的 XDG_DATA_HOME 应被忽略，回退默认值。
+            match std::env::var_os("XDG_DATA_HOME") {
+                Some(v) if Path::new(&v).is_absolute() => PathBuf::from(v),
+                _ => home.join(".local").join("share"),
+            }
+        }
+    };
+    Ok(base.join(identifier))
 }
 
-/// 把 v1 的用户数据（.user/）迁移到便携数据目录（首次运行、目标缺失时）。
-/// v1 便携模式在 <exe>/data，标准模式在 %LOCALAPPDATA%/NewGAN Manager
+/// 把旧版本的运行数据迁移到应用数据目录（首次运行、目标缺失时）。
+/// v1 便携模式在 <exe>/data，标准模式在 %LOCALAPPDATA%/NewGAN Manager；
+/// 改版前的 v2 便携构建同样写在 <exe>/data，故这两个候选一并覆盖。
+///
+/// 搬两样东西：`.user/`（存档、组配置、映射快照）与同级的几项配置
+/// （见 `LEGACY_CONFIG_FILES` / `LEGACY_CONFIG_DIRS`）。只搬 `.user` 的旧实现会让升级用户
+/// 看到「AI 服务商、规则、模板全部消失了」——它们同样在数据根目录里。
 ///
 /// 本项目从旧版（Python v1）重写而来，老用户升级后需要把以前的配置自动搬到新位置，
-/// 避免重新配置；仅在「新目录还没有数据」时才搬。
+/// 避免重新配置；仅在「新目录还没有对应数据」时才搬，已有的那份优先。
 ///
 /// 【迁移失败绝不阻断启动】首个 IO 错误若用 `?` 抛出会让 `.setup()` 失败、Tauri 起不来——
 /// 发布版没有控制台，用户看到的是「程序打不开」。故一律记警告后继续跑：v1 原件仍在原处，
@@ -70,28 +95,96 @@ fn portable_data_dir() -> Result<PathBuf, String> {
 /// 大致按字母，拷贝到一半失败时 cfg.json 往往已经落位，下次启动就会误判「迁移完成」，
 /// 带着静默缺失的 v1 数据继续跑。暂存目录 + 一次性 rename 让「就位」要么整体发生要么没发生。
 fn migrate_legacy_user_data(data_dir: &std::path::Path) {
-    let dst = data_dir.join(".user");
-    if is_migrated(&dst) {
-        return; // 已迁移过，或本来就是有数据的新用户：不覆盖
-    }
-    // 候选旧位置按优先级排列：先可执行文件旁的 data/.user，再 Windows 标准安装位置
-    // %LOCALAPPDATA%/NewGAN Manager/.user（环境变量缺失时该候选为 None）。
-    let mut candidates: Vec<Option<PathBuf>> = vec![std::env::current_exe()
+    // 候选旧数据根按优先级排列：先可执行文件旁的 data（v1 便携模式 / 改版前的 v2 便携），
+    // 再 Windows 标准安装位置 %LOCALAPPDATA%/NewGAN Manager（环境变量缺失时跳过）。
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Some(data) = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(|d| d.join("data").join(".user")))];
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        candidates.push(Some(
-            PathBuf::from(local).join("NewGAN Manager").join(".user"),
-        ));
+        .and_then(|p| p.parent().map(|d| d.join("data")))
+    {
+        roots.push(data);
     }
-    // 找到第一个真正含有 cfg.json 的旧目录，递归拷贝到新位置。
-    for src in candidates.into_iter().flatten() {
-        if src.join("cfg.json").is_file() {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        roots.push(PathBuf::from(local).join("NewGAN Manager"));
+    }
+    migrate_first_legacy(&roots, data_dir);
+}
+
+/// 旧数据根里除 `.user` 之外要一起搬过来的配置（白名单，不整目录照搬）。
+/// 【为什么是白名单而不是整个目录】同级的 `.imgtmp/` 是会话临时图（启动即清）、`webview/`
+/// 是浏览器缓存（可达数百 MB，跨盘复制只会拖慢首次启动）——搬过来没有价值。
+/// 而下面这几项是用户真正的资产：AI 服务商与 Key 密文、国籍表副本、提示词模板、标准规则、
+/// 画廊记录。只搬 `.user` 的旧实现会让升级后的用户看到「配置全没了」。
+const LEGACY_CONFIG_FILES: [&str; 2] = ["image_ai.json", "nationalities.json"];
+const LEGACY_CONFIG_DIRS: [&str; 2] = ["prompts", "rules"];
+
+/// 从候选旧数据根里选第一个含 `.user/cfg.json` 的搬 `.user`，并把各根的兄弟配置补齐。
+/// 【为什么单独成函数】生产侧候选由 exe/环境变量拼出，测试不便插手；这里只收显式路径。
+/// - `.user` 只搬一次（第一个有效候选），且目标已就位就不再碰；
+/// - 兄弟配置逐项**只在目标缺失时**搬：不同候选根可能各有一半数据，也允许用户先在 v2 里
+///   建了自己的一份（那份优先，绝不覆盖）。
+fn migrate_first_legacy(roots: &[PathBuf], data_dir: &std::path::Path) {
+    for root in roots {
+        let src = root.join(".user");
+        if !is_migrated(&data_dir.join(".user")) && src.join("cfg.json").is_file() {
             migrate_from(&src, data_dir);
+        }
+        migrate_legacy_assets(root, data_dir);
+    }
+}
+
+/// 补搬旧数据根下的兄弟配置（逐项进行，目标已存在即跳过；失败只告警不阻断启动）。
+fn migrate_legacy_assets(src_root: &std::path::Path, data_dir: &std::path::Path) {
+    for name in LEGACY_CONFIG_FILES {
+        let (src, dst) = (src_root.join(name), data_dir.join(name));
+        if !src.is_file() || dst.exists() {
+            continue;
+        }
+        match std::fs::copy(&src, &dst) {
+            Ok(_) => log::info!(target: "migrate", "已迁移旧配置 {name} → {}", dst.display()),
+            Err(e) => log::warn!(
+                target: "migrate",
+                "旧配置 {name} 迁移失败（原件仍在 {}，下次启动会重试）：{e}",
+                src.display()
+            ),
+        }
+    }
+    for name in LEGACY_CONFIG_DIRS {
+        let (src, dst) = (src_root.join(name), data_dir.join(name));
+        if !src.is_dir() || dst.exists() {
+            continue;
+        }
+        match copy_dir_recursive(&src, &dst) {
+            Ok(_) => log::info!(target: "migrate", "已迁移旧目录 {name}/ → {}", dst.display()),
+            Err(e) => {
+                log::warn!(
+                    target: "migrate",
+                    "旧目录 {name}/ 迁移未完成（原件仍在 {}）：{e}",
+                    src.display()
+                );
+                // 半成品留在目标位置会因「已存在」挡住下次重试，整棵删掉。
+                let _ = std::fs::remove_dir_all(&dst);
+            }
+        }
+    }
+    // 画廊记录：只搬这一个文件（同级的临时图不搬，启动时本就会清理）。
+    let (src, dst) = (
+        src_root.join(".imgtmp").join("gallery.json"),
+        data_dir.join(".imgtmp").join("gallery.json"),
+    );
+    if !src.is_file() || dst.exists() {
+        return;
+    }
+    if let Some(parent) = dst.parent() {
+        if let Err(e) = std::fs::create_dir_all(parent) {
+            log::warn!(target: "migrate", "画廊记录迁移失败（无法建目录）：{e}");
             return;
         }
     }
-    // 所有候选都没有旧数据：新用户本来就没有，什么都不做。
+    match std::fs::copy(&src, &dst) {
+        Ok(_) => log::info!(target: "migrate", "已迁移画廊记录 → {}", dst.display()),
+        Err(e) => log::warn!(target: "migrate", "画廊记录迁移失败：{e}"),
+    }
 }
 
 /// 迁移的核心一步：把 `src` 整体搬进 `data_dir/.user`（先写 `.user.migrating` 暂存，再一次 rename）。
@@ -157,9 +250,12 @@ fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> Result<()
 /// 应用装配与启动主函数。
 #[cfg_attr(mobile, tauri::mobile_entry_point)] // 移动端构建时标记为入口点（桌面端忽略）
 pub fn run() {
+    // 应用标识只从 tauri Context 取一份（tauri.conf.json 的 identifier）：数据目录名与
+    // 安装/事件标识同源，避免两处常量漂移。Context 同时留给末尾 .run()，只构造一次。
+    let context = tauri::generate_context!();
     // 数据目录必须先于插件装配确定：日志文件的 Folder target 在 .plugin() 注册时就要用到它
     // （插件 setup 先于应用 setup 运行，全局 logger 在应用 setup 第一行日志前已就位）。
-    let data_dir = portable_data_dir().expect("无法定位便携数据目录");
+    let data_dir = app_data_dir(&context.config().identifier).expect("无法定位应用数据目录");
     // 「正在替换」标志：交给 AppState 做重入保护与界面禁用（setup 里托管时用同一份 Arc）。
     let running = Arc::new(AtomicBool::new(false));
     // 内存环形缓冲 + 事件通道（logger.rs 自研补齐的部分）：Arc 一份给插件 fern 闭包，
@@ -197,14 +293,14 @@ pub fn run() {
                             message
                         ))
                     }),
-                    // ② 滚动文件：v1 兼容行格式（格式契约在 logger::v1_line，勿改）。
+                    // ② 滚动文件：沿用 v1 的竖线分段行格式（格式实现在 logger::v1_line）。
                     //    官方 RotatingFile 负责开关文件与滚动，替代原手写 write_file/rotate。
                     //    【file_name 传词干】插件内部 join(词干).with_extension("log") 拼出
-                    //    newgan.log（与 v1 同名）；滚动备份命名为 newgan_日期_时间.log 并按
+                    //    newgen-panel.log；滚动备份命名为 newgen-panel_日期_时间.log 并按
                     //    KeepSome(3) 保留最近 3 份（官方语义，替代 v1 的 .1/.2/.3）。
                     Target::new(TargetKind::Folder {
                         path: data_dir.clone(),
-                        file_name: Some("newgan".into()),
+                        file_name: Some("newgen-panel".into()),
                     })
                     .format(|out, _message, record| {
                         out.finish(format_args!(
@@ -231,8 +327,11 @@ pub fn run() {
         // 【move 捕获】Tauri 要求该闭包 'static，故把 data_dir / logger / running 等句柄的
         // 所有权交给它。
         .setup(move |app| {
-            // 1) 便携数据目录（路径已在 run() 顶部确定，这里只补建目录）。
+            // 1) 应用数据目录（路径已在 run() 顶部确定，这里只补建目录）。
             std::fs::create_dir_all(&data_dir)?;
+            // 数据目录位置写进启动日志：三端路径随平台不同，用户从日志抽屉一眼可查
+            // （日志抽屉另有「打开数据目录」按钮直达，见前端 LogDrawer）。
+            log::info!(target: "app", "应用数据目录：{}", data_dir.display());
             // 2) 尝试把旧版数据迁移过来（首次运行时）。失败只记警告，绝不阻断启动。
             //    这里用 log 门面而不是 Logger：官方日志插件在 setup 之前已装好全局 logger，
             //    自研 Logger 门面要到第 4 步才建起来，而迁移的失败恰恰必须被看见。
@@ -247,8 +346,8 @@ pub fn run() {
             }
 
             // 3) 主窗口编程式创建（而非在 tauri.conf.json 里声明）：
-            // 只有 Builder API 能指定 WebView2 数据目录为绝对路径，把浏览器缓存/localStorage
-            // 一并便携化到 <data>\webview，避免 WebView2 默认写入 C 盘 AppData。
+            // 只有 Builder API 能指定 WebView 数据目录为绝对路径，把浏览器缓存/localStorage
+            // 收进 <data>/webview，与运行数据同区管理（三端同一口径）。
             let webview_data = data_dir.join("webview");
             std::fs::create_dir_all(&webview_data)?;
             tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
@@ -256,7 +355,7 @@ pub fn run() {
                 .inner_size(1280.0, 800.0) // 初始内容区尺寸（宽×高，单位逻辑像素）
                 .min_inner_size(860.0, 600.0) // 窗口拖小下限（低于此宽布局不再保证）
                 .resizable(true) // 允许用户拖拽改变窗口大小
-                .data_directory(webview_data) // 浏览器数据目录指向便携位置（便携化关键）
+                .data_directory(webview_data) // 浏览器数据目录跟随应用数据目录
                 .build()?;
 
             // 4) 日志门面：官方插件已在 setup 之前装好全局 logger，这里起手即可写。
@@ -317,7 +416,7 @@ pub fn run() {
                 image: Arc::new(Mutex::new(image_cfg)),
                 image_keys: Arc::new(Mutex::new(image_keys)),
                 queue: Arc::new(Mutex::new(image_ai::gen_queue::QueueState::default())), // 批量生成队列（条目 + cancel 标志）
-                data_dir, // 便携数据目录（标准规则在其下 rules/）
+                data_dir, // 应用数据目录（标准规则在其下 rules/）
             });
 
             // 7) 启动一个后台线程，把日志按批通过事件（log:batch）推给前端。
@@ -390,7 +489,7 @@ pub fn run() {
             commands::query_queue      // 批量生成：查询队列全量快照
         ])
         // .run(...) 启动事件循环，阻塞直到窗口关闭；启动失败直接 panic。
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }
 
@@ -456,6 +555,100 @@ mod tests {
             !data.path().join(".user.migrating").exists(),
             "失败路径也要清掉暂存目录"
         );
+    }
+
+    #[test]
+    fn migrate_first_legacy_also_brings_sibling_configs() {
+        // 只搬 .user 是不够的：AI 配置/Key 密文、规则、模板、画廊记录都在同级。
+        let root = tempfile::tempdir().unwrap();
+        v1_fixture(&root.path().join(".user"));
+        std::fs::write(root.path().join("image_ai.json"), "{}").unwrap();
+        std::fs::write(root.path().join("nationalities.json"), "[]").unwrap();
+        std::fs::create_dir_all(root.path().join("rules")).unwrap();
+        std::fs::write(root.path().join("rules").join("standard2.json"), "{}").unwrap();
+        std::fs::create_dir_all(root.path().join("prompts")).unwrap();
+        std::fs::write(root.path().join("prompts").join("templates.json"), "{}").unwrap();
+        std::fs::create_dir_all(root.path().join(".imgtmp")).unwrap();
+        std::fs::write(root.path().join(".imgtmp").join("gallery.json"), "[]").unwrap();
+        // 临时图与浏览器缓存不该搬。
+        std::fs::write(root.path().join(".imgtmp").join("a1.png"), b"png").unwrap();
+        std::fs::create_dir_all(root.path().join("webview")).unwrap();
+
+        let data = tempfile::tempdir().unwrap();
+        migrate_first_legacy(&[root.path().to_path_buf()], data.path());
+
+        assert!(data.path().join(".user").join("cfg.json").is_file(), ".user 仍要搬");
+        for f in ["image_ai.json", "nationalities.json", "rules/standard2.json", "prompts/templates.json"] {
+            assert!(data.path().join(f).is_file(), "{f} 没搬过来");
+        }
+        assert!(
+            data.path().join(".imgtmp").join("gallery.json").is_file(),
+            "画廊记录没搬过来"
+        );
+        assert!(
+            !data.path().join(".imgtmp").join("a1.png").exists(),
+            "会话临时图不该搬"
+        );
+        assert!(!data.path().join("webview").exists(), "浏览器缓存不该搬");
+    }
+
+    #[test]
+    fn migrate_first_legacy_keeps_existing_configs() {
+        // 目标已有一份（用户已在 v2 里配置过）：兄弟配置一律不覆盖，`.user` 已就位也不重搬。
+        let root = tempfile::tempdir().unwrap();
+        v1_fixture(&root.path().join(".user"));
+        std::fs::write(root.path().join("image_ai.json"), "旧版").unwrap();
+        let data = tempfile::tempdir().unwrap();
+        std::fs::write(data.path().join("image_ai.json"), "自己配的").unwrap();
+
+        migrate_first_legacy(&[root.path().to_path_buf()], data.path());
+
+        assert_eq!(
+            std::fs::read_to_string(data.path().join("image_ai.json")).unwrap(),
+            "自己配的"
+        );
+        assert!(data.path().join(".user").join("cfg.json").is_file());
+    }
+
+    #[test]
+    fn migrate_first_legacy_skips_roots_without_user_cfg() {
+        // 第一个候选没有 .user/cfg.json：必须继续看下一个，不能把「存在 .user」当成可迁移。
+        let empty = tempfile::tempdir().unwrap();
+        let good = tempfile::tempdir().unwrap();
+        v1_fixture(&good.path().join(".user"));
+        let data = tempfile::tempdir().unwrap();
+
+        migrate_first_legacy(
+            &[empty.path().to_path_buf(), good.path().to_path_buf()],
+            data.path(),
+        );
+
+        assert!(data.path().join(".user").join("cfg.json").is_file());
+    }
+
+    #[test]
+    fn migrate_first_legacy_leaves_the_source_untouched() {
+        // 迁移是「复制一份过来」，不是「搬走」：v1/v2 旧安装必须仍能原样运行，用户可回退。
+        // （迁移范围本身见 migrate_first_legacy_also_brings_sibling_configs：
+        //   `.user` 与白名单里的兄弟配置会被复制，临时图与 webview 缓存不复制。）
+        let root = tempfile::tempdir().unwrap();
+        let user = root.path().join(".user");
+        std::fs::create_dir_all(&user).unwrap();
+        v1_fixture(&user);
+        std::fs::write(root.path().join("image_ai.json"), "{}").unwrap();
+        std::fs::create_dir_all(root.path().join("rules")).unwrap();
+        std::fs::write(root.path().join("rules").join("standard2.json"), "{}").unwrap();
+        let data = tempfile::tempdir().unwrap();
+
+        migrate_first_legacy(&[root.path().to_path_buf()], data.path());
+
+        assert!(data.path().join(".user").join("cfg.json").is_file());
+        assert!(root.path().join("image_ai.json").is_file(), "源侧兄弟文件必须原样保留");
+        assert!(
+            root.path().join(".user").join("profiles.json").is_file(),
+            "源侧 .user 必须原样保留"
+        );
+        assert!(root.path().join("rules").join("standard2.json").is_file());
     }
 
     #[test]

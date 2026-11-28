@@ -27,4 +27,4 @@ If applicable, add screenshots to help explain your problem.
  - OS: [e.g. iOS]
 
 **Attachments**
-Add your `newgan.log` and RTF-File
+Add your `newgen-panel.log` and RTF-File

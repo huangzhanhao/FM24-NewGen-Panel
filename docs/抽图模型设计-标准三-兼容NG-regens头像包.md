@@ -243,7 +243,7 @@ StaffFemale：
 社区标准三真实包实测中，男球员 2563 组全部直中规则候选、零回退，禁重复轮的 `from` 全部唯一，且每条映射都能定位到真实文件。对任意本机包可运行冒烟测试：
 
 ```powershell
-$env:NEWGAN_REAL_PACK_DIR = "D:\path\to\facepack"
+$env:NEWGEN_REAL_PACK_DIR = "D:\path\to\facepack"
 cargo test --manifest-path src-tauri/Cargo.toml real_pack_smoke -- --ignored --nocapture
 ```
 

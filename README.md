@@ -7,6 +7,8 @@
 
 **当前版本：v2.0.0** ｜ 从 [huangzhanhao/NewGAN-Manager](https://github.com/huangzhanhao/NewGAN-Manager) 完全重构而来的独立项目，技术栈为 **Tauri 2 + Rust + Svelte 5 + TypeScript**，无需 Python / .NET 运行时。
 
+**支持平台：** Windows 10/11（x64）、macOS（Apple Silicon / Intel）、Linux（x64）。三端均可完整使用名单扫描、头像包检查与替换、AI 生图等功能；**运行中游戏内存读取仅支持 Windows**。
+
 ## 功能概览
 
 - **三种名单来源**：扫描 RTF、直接解析 FM24 `.fm` 存档、只读扫描运行中的 FM24 进程；三种来源统一生成球员 / 职员名单缓存。
@@ -17,7 +19,7 @@
 - **批量与单人替换**：批量生成映射后，仍可按 UID、姓名、国籍或俱乐部查找人员，单独指定图片、重掷或送往 AI 生图。
 - **AI 生成头像**：内置多家在线服务商与本地 ComfyUI，支持提示词编辑、结果画廊和多人队列。
 - **规则可视化编辑**：在应用内维护标准规则、目录清单、国籍映射和国籍对照表；加载与保存均进行规则校验。
-- **便携数据与安全回退**：用户数据集中在程序旁的 `data/`，写入前可自动备份，提供应用内日志、进度显示和取消操作。
+- **数据目录与安全回退**：用户数据集中在各平台的应用数据目录（日志抽屉可直达），写入前可自动备份，提供应用内日志、进度显示和取消操作。
 
 ## 安装与准备
 
@@ -208,10 +210,18 @@ AI 工作台为可选功能，支持：
 
 ## 数据目录、快照与备份
 
-开发模式的数据写入 `<项目根>/data/`；正式运行写入 `<可执行文件所在目录>/data/`。WebView 数据也重定向到该目录，不集中写入系统 AppData。
+开发模式的数据写入 `<项目根>/data/`；正式运行写入各平台的用户数据目录（普通用户恒可写，卸载重装数据不丢）：
+
+- **Windows**：`%APPDATA%\com.fm24.newgenpanel\`
+- **macOS**：`~/Library/Application Support/com.fm24.newgenpanel/`
+- **Linux**：`~/.local/share/com.fm24.newgenpanel/`（或 `$XDG_DATA_HOME` 指定的位置）
+
+WebView 数据也收在该目录下。想知道自己机器上的实际路径：打开状态栏日志抽屉，点「打开数据目录」直达（启动日志第一条也会写明路径）。
+
+以下为应用数据目录内的结构示意（分隔符以 Windows 为例，实际名称以各平台为准）：
 
 ```text
-data/
+<应用数据目录>/
 ├─ .user/                  # Profile、组配置与各组映射快照
 ├─ rules/                  # standard2.json、standard3.json 用户副本
 ├─ prompts/                # AI 提示词模板用户副本
@@ -219,7 +229,7 @@ data/
 ├─ image_ai.json           # AI 配置与机器绑定的 Key 密文
 ├─ .imgtmp/                # AI 临时图片与画廊记录；记录可跨会话保留
 ├─ webview/                # WebView 缓存与本地存储
-└─ newgan.log              # 运行日志
+└─ newgen-panel.log        # 运行日志
 ```
 
 - Profile 下拉选择只用于浏览；激活时会保存旧档各组快照，并恢复目标档快照到相应头像包目录。
@@ -230,10 +240,18 @@ data/
 
 ### 环境要求
 
-- Node.js 20+；
-- pnpm 9+；
-- Rust 工具链；Windows 建议使用 MSVC target；
-- 运行桌面应用所需的平台 WebView 依赖。
+三端通用：Node.js 20+、pnpm 9+、Rust stable 工具链，以及各平台对应的系统依赖。
+
+- **Windows（10/11 x64）**：MSVC target（`rustup default stable-x86_64-pc-windows-msvc`）；系统 WebView2，Win10/11 通常已内置。
+- **macOS（Apple Silicon / Intel）**：Xcode Command Line Tools（`xcode-select --install`）；系统 WebKit，无需额外安装。
+- **Linux（x64）**：WebKitGTK 4.1、AppIndicator、librsvg 与 patchelf，例如 Ubuntu / Debian：
+
+  ```bash
+  sudo apt-get update
+  sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+  ```
+
+  Fedora / Arch 等发行版请安装对应的 `webkit2gtk4.1-devel`、`libappindicator-gtk3`、`librsvg2` 包。
 
 ### 常用命令
 
@@ -258,6 +276,8 @@ pnpm check
 # 构建桌面包，产物位于 target/release/bundle/
 pnpm tauri build
 ```
+
+`pnpm tauri build` 按当前系统打包：Windows 产出 NSIS，macOS 产出 `.app` / `.dmg`，Linux 产出 `.deb` / AppImage。配置里的 `bundle.targets` 是 **Windows 默认值** `["nsis"]`（不是"只支持 Windows"）：Windows 上不设成 `all` 是为了不强制引入 MSI 所需的 WiX 工具链；在 macOS / Linux 本地构建时由命令行覆盖，例如 `pnpm tauri build --bundles dmg,app` 或 `pnpm tauri build --bundles deb,appimage`；CI 会自动按平台传入对应参数（见 `tauri.yml` 的矩阵）。
 
 开发服务器固定使用 `1420` 端口。`pnpm tauri dev` 会先通过 `scripts/dev-server.mjs` 检查该端口上是否已经是本项目的 Vite 页面，是则复用，否则再启动开发服务器。Rust 构建产物统一位于项目根目录的 `target/`。
 
@@ -292,7 +312,7 @@ CI 工作流位于 `.github/workflows/tauri.yml`：Rust 单元测试（Windows�
 
 ## 故障排查
 
-优先打开状态栏的 **日志** 抽屉复现问题，并附上 `data/newgan.log`。
+优先打开状态栏的 **日志** 抽屉复现问题，并附上应用数据目录里的 `newgen-panel.log`（抽屉内「打开数据目录」可直达）。
 
 | 现象 | 处理方式 |
 | :--- | :--- |
@@ -311,11 +331,12 @@ CI 工作流位于 `.github/workflows/tauri.yml`：Rust 单元测试（Windows�
 
 ## 从 v1 升级
 
-v2 首次启动会尝试从旧版便携数据目录或 `%LOCALAPPDATA%\NewGAN Manager\.user` 迁移用户数据到当前的 `data/.user/`：
+v2 首次启动会尝试从旧版便携数据目录（v1 程序旁的 `data/.user`）或 `%LOCALAPPDATA%\NewGAN Manager\.user` 迁移用户数据到 v2 应用数据目录的 `.user/`：
 
-- 仅在目标位置尚无完整数据时迁移，不覆盖已有新配置；
-- 迁移采用复制，旧版原件保留，失败只记录警告，不阻止应用启动；
-- Profile、组设置和映射快照会随数据目录一并保留。
+- 仅在目标位置尚无对应数据时迁移，不覆盖已有新配置（各分项单独判断：迁移半途失败时，下次启动会补齐缺的那些）；
+- 除 `.user/`（Profile、组设置、映射快照）外，同一数据目录下的 `image_ai.json`（AI 服务商与机器绑定的 Key 密文）、`nationalities.json`、`prompts/`、`rules/`、`.imgtmp/gallery.json` 也会一并复制；
+- 会话临时图（`.imgtmp/` 下的图片）与 `webview/` 浏览器缓存不迁移——前者启动即清，后者体积大且无修复价值；
+- 迁移采用复制，旧版原件保留，失败只记录警告，不阻止应用启动。
 
 ## 致谢
 

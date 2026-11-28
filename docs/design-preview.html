@@ -372,8 +372,8 @@ button:disabled{opacity:.55;cursor:not-allowed}
 .table-pane{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0}
 .table-toolbar{display:flex;align-items:center;flex-wrap:wrap;column-gap:var(--sp-4);row-gap:var(--sp-1);
   min-height:var(--control-h);margin-bottom:var(--sp-1);min-width:0}
-.newgan-filter{display:inline-flex;align-items:center;gap:var(--sp-2);white-space:nowrap;color:var(--text-3);font-size:var(--fs-sm)}
-.newgan-filter select{width:auto;padding:var(--sp-2) 20px var(--sp-2) var(--sp-2)}
+.newgen-filter{display:inline-flex;align-items:center;gap:var(--sp-2);white-space:nowrap;color:var(--text-3);font-size:var(--fs-sm)}
+.newgen-filter select{width:auto;padding:var(--sp-2) 20px var(--sp-2) var(--sp-2)}
 .search{position:relative;flex:1 1 130px;min-width:120px;max-width:280px}
 .search>svg{position:absolute;left:var(--sp-3);top:50%;transform:translateY(-50%);width:14px;height:14px;color:var(--text-3)}
 .search input{width:100%;padding-left:30px}
@@ -733,7 +733,7 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
 
 <!-- 设计稿控制条（仅本文件用，不进入应用） -->
 <div class="preview-bar">
-  <span class="tag">NewGAN v2 · 实现稿（已落地）</span>
+  <span class="tag">FM24 NewGen Panel v2 · 实现稿（已落地）</span>
   <button data-view="app" class="on" onclick="switchView('app')">界面预览</button>
   <button data-view="design" onclick="switchView('design')">设计系统</button>
   <button data-view="qa" onclick="switchView('qa')">质量保障</button>
@@ -791,7 +791,7 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
         </li>
         <li>
           <button class="group-item">
-            <span class="g-name">NewGAN 标准二备份</span>
+            <span class="g-name">FM24 NewGen Panel 标准二备份</span>
             <span class="g-rtf">未设置 RTF</span>
           </button>
           <button class="icon-btn danger" title="删除组">
@@ -869,7 +869,7 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
           <label>config.xml：</label>
           <div class="input-wrap">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8 13h8M8 17h6"/></svg>
-            <input type="text" readonly value="D:\NewGAN-Manager-ByHzH\.user\我的曼联档 2026\DF11 Megapack 2026.xml" />
+            <input type="text" readonly value="D:\FM24-NewGen-Panel\.user\我的曼联档 2026\DF11 Megapack 2026.xml" />
           </div>
           <div class="path-actions"><button class="btn">读取快照</button><button class="btn">查看位置</button></div>
         </div>
@@ -897,7 +897,7 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
                 <input type="search" placeholder="搜索 UID / 姓名 / 国籍 / 俱乐部…" aria-label="搜索 UID / 姓名 / 国籍 / 俱乐部…" />
               </div>
               <button class="btn sm" disabled>加入队列（0）</button>
-              <label class="newgan-filter"><span>随机人</span>
+              <label class="newgen-filter"><span>随机人</span>
                 <select><option>任意</option><option selected>是</option><option>否</option></select>
               </label>
               <span class="flex-1"></span>
@@ -940,7 +940,7 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
                 <input type="search" placeholder="按 UID 筛选…" aria-label="按 UID 筛选" />
               </div>
-              <label class="newgan-filter"><span>随机人</span>
+              <label class="newgen-filter"><span>随机人</span>
                 <select><option>任意</option><option selected>是</option><option>否</option></select>
               </label>
               <span class="flex-1"></span>
@@ -1041,7 +1041,7 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
                 <div class="replace-row">
                   <div class="input-wrap">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-                    <input type="text" placeholder="输入新图片路径…" value="D:\NewGANpack\African\02914.png" aria-label="替换图片路径" />
+                    <input type="text" placeholder="输入新图片路径…" value="D:\NewGen-Pack\African\02914.png" aria-label="替换图片路径" />
                   </div>
                   <button class="btn">浏览</button>
                 </div>
@@ -1069,7 +1069,7 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
                   <input type="search" placeholder="搜索 UID / 姓名 / 国籍 / 俱乐部…" aria-label="搜索" />
                 </div>
                 <button class="btn sm">加入队列（2）</button>
-                <label class="newgan-filter"><span>随机人</span>
+                <label class="newgen-filter"><span>随机人</span>
                   <select><option>任意</option><option selected>是</option><option>否</option></select>
                 </label>
                 <label class="switch"><input type="checkbox" /><span class="track"></span>拓展列</label>

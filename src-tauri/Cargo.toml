@@ -1,18 +1,17 @@
 [package]
-name = "newganmanager"
+name = "fm24-newgen-panel"
 version = "2.0.0"
 edition = "2021"
-description = "Football Manager NewGAN Replacement Tool"
+description = "FM24 NewGen Panel — Football Manager facepack replacement tool"
 
 [lib]
-name = "newganmanager_lib"
+name = "fm24_newgen_panel_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
-# resolver 2 下 build-dependencies 与 dependencies 的 feature 各自独立统一，两处缺一
-# 不可：只留下面 [dependencies] 一处，tauri-build 链上的 build 单元仍会炸同样的 E0107。
-# 原因与取舍见下。
+# resolver 2 下 build-dependencies 与 dependencies 的 feature 各自独立统一，
+# 锚点需两处都写才能同时覆盖本 crate 与 tauri-build 链；原因见 [dependencies] 的说明。
 indexmap = { version = "1.9.3", features = ["std"] }
 
 [dependencies]
@@ -24,36 +23,39 @@ serde_json = "1"
 regex = "1"
 # .fm 存档是 zstd 压缩容器（TOC 与 game_db 节都要整帧解压）；只用流式解码 + bulk 精确长度校验，
 # 关掉 zstdmt/legacy 压编译面。zstd-sys 走 vendored C，cc 已在 lock（ring 链）。
-zstd = { version = "0.13", default-features = false }
-rand = "0.9"
+zstd = { version = "0.14", default-features = false }
+rand = "0.10"
 chrono = "0.4"
 log = "0.4"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-base64 = "0.22"
+base64 = "0.23"
 ring = "0.17"
 tauri-plugin-log = "2"
 # 生成图四角白底裁成圆角需要「解码 → 改像素 → 重编码 PNG」。厂商回图格式为 png/jpeg/webp
 # 三选一（见 image_ai_providers 各适配器的 extension 约定），只开这三个编解码器：
 # 默认特性里的 tiff/bmp/gif/avif 等一律用不到，白担编译时间与依赖面。
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
-# indexmap 1.9.3 的 std 由 build.rs 探测（autocfg 派生子进程编译探测源码）。本机 spawn
-# 子进程时把匿名管道接到 stdin 必失败（Win32 231），探测源码喂不进去 ⇒ 不 emit has_std
-# ⇒ `IndexMap<K, V, S>` 落到无默认值的 #[cfg(not(has_std))] 分支。而 tauri-build /
-# tauri-plugin / tauri-utils 锁 schemars ^0.8.22 且开 preserve_order，schemars 的
-# `Map<K, V>` 别名只传 2 个泛型参数 ⇒ E0107。显式开 std 即让 build.rs 直接 emit、
-# 跳过探测（探测失败时 cargo 输出里有 autocfg 的 warning，可据此确认卡在这一环）。
-# 勿换依赖版本试：schemars 声明 indexmap "1.2"，主清单写 2.x 只会多出一个无关实例；
-# tauri 全系（含最新稳定版）仍锁 schemars 0.8，其 Map 别名是公开 API，升主版本须连
-# tauri 一起大改。为省这两行去 vendor 整个 indexmap 改 build.rs，代价 21 文件/266K。
+# indexmap 锁 1.9.3 并显式打开 std 的原因：
+# 若未显式开 std 时，indexmap 1.9.3 的 build.rs 会用 autocfg 派生子进程探测标准库，
+# 探测失败则不 emit has_std，`IndexMap<K, V, S>` 的 hasher 失去默认值；而 tauri 链
+# （tauri-build / tauri-plugin / tauri-utils）锁定的 schemars 0.8 开启了
+# preserve_order，其 `Map<K, V>` 别名只传 2 个泛型参数，此时可能触发 E0107 错误。
+# 故固定此版本并强制开 std 以跳过探测，换其他版本/特性可能重新触发该错误。
 indexmap = { version = "1.9.3", features = ["std"] }
 
 [dev-dependencies]
 tempfile = "3"
 
-# 开发构建（tauri dev / cargo test 默认 profile）只优化依赖、本 crate 保持未优化：
-# .fm 解析里最热的两个外部件是 zstd 整帧解压与 regex 名字校验，它们在 opt-level=0 下
-# 慢数倍到十几倍（debug 实测解析 37 s，其中解压 1.8 s、俱乐部名 19 s）。本 crate 的逐字节
-# 扫描仍按 debug 编译，增量编译速度几乎不受影响——这条权衡正好落在「依赖稳定、业务代码常改」上。
-# 正式分发走 release（默认 opt-level=3），不受本段影响。
+# 依赖 opt-level=2、本 crate 保持 0：解析最热的两处都在依赖侧（zstd 整帧解压、regex 名字
+# 校验），opt-level=0 下慢数倍到十几倍（debug 实测整档解析 37 s）。本 crate 是逐字节扫描、
+# 改动频繁，留在 0 换增量编译速度。正式分发走 release（默认 opt-level=3），不受本段影响。
 [profile.dev.package."*"]
 opt-level = 2
+
+# indexmap 是上面说明的 feature 锚点，代码不会直接 use，故 `cargo::unused_dependencies`
+# （rustc 的 cargo 工具 lint，默认 warn）必然误报。这条 allow 确实生效——删掉它编译会
+# 冒出 `unused dependency indexmap` 警告。
+# 不要改成删依赖：它必须同时留在 [dependencies] 与 [build-dependencies]，两处都写才能
+# 同时覆盖本 crate 与 tauri-build 链的 feature 统一（见上方说明）。
+[lints.cargo]
+unused_dependencies = "allow"

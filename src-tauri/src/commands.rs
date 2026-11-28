@@ -26,10 +26,10 @@ use crate::xml_parser::{self, MappingEntry, SnapshotEntry};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 // 标准二的 14 目录常量保留在此 re-export（validate_image_dirs 与既有测试引用路径不变）；
 // 标准三目录清单已由 rule_config 的 standard3.json（FolderList）取代，不再有硬编码常量。
@@ -53,7 +53,7 @@ pub struct AppState {
     pub image: Arc<Mutex<Config>>,                         // 生图生效配置（image_ai.json + 默认双来源）
     pub image_keys: Arc<Mutex<HashMap<String, String>>>,   // 会话内的明文 Key（密文随配置行落盘，本表只缓存解密结果）
     pub queue: Arc<Mutex<gen_queue::QueueState>>,               // 批量生成队列（条目列表 + cancel 标志）
-    pub data_dir: PathBuf,                                 // 便携数据目录（标准规则 data/rules/ 在其下）
+    pub data_dir: PathBuf,                                 // 应用数据目录（标准规则 data/rules/ 在其下）
 }
 
 /// 「扫描头像」产出的索引缓存：目录 + 完整扫描结果 + 目录签名。
@@ -264,10 +264,15 @@ pub fn get_app_state(state: State<'_, AppState>) -> AppSnapshot {
 #[tauri::command]
 pub fn create_profile(state: State<'_, AppState>, name: String) -> Result<AppSnapshot, String> {
     let name = name.trim().to_string();
+    // 新建即激活会触发快照交换（写 config.xml）：与批量替换/自动替换共用同一把写锁。
+    let Some(guard) = RunningGuard::acquire(&state.running) else {
+        return Err(BUSY_WRITING.into());
+    };
     let mut pm = state.pm.lock().unwrap();
     let before = cache_scope(&pm); // 新建即激活＝切档：改前记作用域，改完比对作废名单/映射缓存
     pm.create_profile(&name)?;
     drop(pm);
+    drop(guard); // 先解锁再取快照：否则返回的 replacing 会谎报「正在替换」
     clear_caches_if_scope_changed(&state, before);
     state.logger.info("profile", format!("创建并激活 Profile: {name}"));
     Ok(snapshot(&state))
@@ -276,6 +281,10 @@ pub fn create_profile(state: State<'_, AppState>, name: String) -> Result<AppSna
 /// 删除存档。'No Profile' 不可删（返回错误提示）。
 #[tauri::command]
 pub fn delete_profile(state: State<'_, AppState>, name: String) -> Result<AppSnapshot, String> {
+    // 删除当前激活档会切回 No Profile（快照交换、写 config.xml）；删别的档会删其快照目录。
+    let Some(guard) = RunningGuard::acquire(&state.running) else {
+        return Err(BUSY_WRITING.into());
+    };
     let mut pm = state.pm.lock().unwrap();
     let before = cache_scope(&pm); // 删的是当前激活档时会连带切回 No Profile → 作用域变化
     let was_current = pm.cur_prf == name; // 删的是当前激活档时，delete_profile 会自动切回 No Profile
@@ -283,6 +292,7 @@ pub fn delete_profile(state: State<'_, AppState>, name: String) -> Result<AppSna
         return Err("无法删除缺省档 No Profile".into());
     }
     drop(pm); // 显式释放锁（因为后面 snapshot() 会再次加锁，不先释放会死锁）
+    drop(guard); // 文件改动已结束；先解锁再取快照，避免误报 replacing
     clear_caches_if_scope_changed(&state, before);
     let suffix = if was_current {
         "（当前激活档，已切回 No Profile）"
@@ -296,12 +306,17 @@ pub fn delete_profile(state: State<'_, AppState>, name: String) -> Result<AppSna
 /// 切换存档（含快照存取：保存旧档各组 config.xml、恢复新档各组快照）。
 #[tauri::command]
 pub fn switch_profile(state: State<'_, AppState>, name: String) -> Result<AppSnapshot, String> {
+    // 切档＝保存旧档 config.xml + 恢复新档快照到 live，必须与自动替换/单人保存互斥。
+    let Some(guard) = RunningGuard::acquire(&state.running) else {
+        return Err(BUSY_WRITING.into());
+    };
     let mut pm = state.pm.lock().unwrap();
     let before = cache_scope(&pm); // 切档＝换了一套名单/映射：改前记下作用域，改完作废缓存
     pm.load_profile(&name)?;
     // 切档后把全局配置 profiles.json 也落盘（记住新的激活位）。
     crate::json_store::save(&pm.user_cfg_path().join("profiles.json"), &pm.config)?;
     drop(pm);
+    drop(guard); // 快照交换已结束；先解锁再取快照，避免误报 replacing
     clear_caches_if_scope_changed(&state, before);
     state.logger.info("profile", format!("激活 Profile: {name}"));
     Ok(snapshot(&state))
@@ -310,6 +325,10 @@ pub fn switch_profile(state: State<'_, AppState>, name: String) -> Result<AppSna
 /// 关联头像包目录（新目录自动建组并设为当前组）。未激活存档时不允许。
 #[tauri::command]
 pub fn select_image_directory(state: State<'_, AppState>, path: String) -> Result<AppSnapshot, String> {
+    // 关联头像包会新建/切换当前组：与自动替换的档/组作用域互斥。
+    let Some(guard) = RunningGuard::acquire(&state.running) else {
+        return Err(BUSY_WRITING.into());
+    };
     let mut pm = state.pm.lock().unwrap();
     if pm.cur_prf == "No Profile" {
         return Err("请先创建并激活一个 Profile".into());
@@ -317,6 +336,7 @@ pub fn select_image_directory(state: State<'_, AppState>, path: String) -> Resul
     let before = cache_scope(&pm); // 当前组会变（新组）
     pm.ensure_group(&path).ok_or("目录不可用")?;
     drop(pm);
+    drop(guard); // 组切换已结束；先解锁再取快照，避免误报 replacing
     clear_caches_if_scope_changed(&state, before);
     Ok(snapshot(&state))
 }
@@ -363,12 +383,17 @@ pub fn set_current_fm(state: State<'_, AppState>, path: String) -> Result<AppSna
 /// 切换当前头像包（组）。
 #[tauri::command]
 pub fn set_current_group(state: State<'_, AppState>, img_dir: String) -> Result<AppSnapshot, String> {
+    // 切组会改变后续命令的写档作用域；写盘期间拒绝切换，避免与自动替换的固化作用域错位。
+    let Some(guard) = RunningGuard::acquire(&state.running) else {
+        return Err(BUSY_WRITING.into());
+    };
     let mut pm = state.pm.lock().unwrap();
     let before = cache_scope(&pm); // 换组：名单/映射缓存都属上一个组
     if !pm.set_cur_group(&img_dir)? {
         return Err("组不存在".into());
     }
     drop(pm);
+    drop(guard); // 组切换已结束；先解锁再取快照，避免误报 replacing
     clear_caches_if_scope_changed(&state, before);
     Ok(snapshot(&state))
 }
@@ -376,12 +401,17 @@ pub fn set_current_group(state: State<'_, AppState>, img_dir: String) -> Result<
 /// 删除组（同时删掉其快照）。
 #[tauri::command]
 pub fn delete_group(state: State<'_, AppState>, img_dir: String) -> Result<AppSnapshot, String> {
+    // 删组会删快照目录：与正在写 config.xml/快照的替换互斥。
+    let Some(guard) = RunningGuard::acquire(&state.running) else {
+        return Err(BUSY_WRITING.into());
+    };
     let mut pm = state.pm.lock().unwrap();
     let before = cache_scope(&pm); // 删当前组会使当前组回退到剩下的组 → 作用域变化
     if !pm.delete_group(&img_dir)? {
         return Err("组不存在".into());
     }
     drop(pm);
+    drop(guard); // 删组已结束；先解锁再取快照，避免误报 replacing
     clear_caches_if_scope_changed(&state, before);
     Ok(snapshot(&state))
 }
@@ -581,7 +611,7 @@ pub async fn scan_rtf(app: AppHandle, state: State<'_, AppState>) -> Result<Rost
         format!(
             "扫描 RTF 完成：{} 条（随机人 {}，{}，{}）{}，耗时 {:.1?}",
             summary.total,
-            summary.newgan,
+            summary.newgen,
             summary.format,
             summary.language,
             counts.log_tail(),
@@ -624,7 +654,7 @@ pub async fn scan_fm_memory(app: AppHandle, state: State<'_, AppState>) -> Resul
         format!(
             "游戏内存读取完成：{} 条（随机人 {}），耗时 {:.1?}",
             scan.summary.total,
-            scan.summary.newgan,
+            scan.summary.newgen,
             t.elapsed()
         ),
     );
@@ -687,7 +717,7 @@ pub async fn scan_fm(app: AppHandle, state: State<'_, AppState>) -> Result<Roste
         format!(
             "扫描 FM 存档完成：{} 条（随机人 {}，{}，{}）{}，耗时 {:.1?}",
             summary.total,
-            summary.newgan,
+            summary.newgen,
             summary.format,
             summary.language,
             counts.log_tail(),
@@ -714,7 +744,7 @@ pub struct ProgressPayload {
 #[serde(rename_all = "camelCase")]
 pub struct ReplaceArgs {
     pub mode: String,
-    pub filter_newgan: bool,
+    pub filter_newgen: bool,
     pub allow_duplicates: bool,
     pub save_backup: bool,
     /// 用户已在发起前的预检（`preflight_replace`）里确认过「本次可能把本档既有映射清空」。
@@ -751,11 +781,26 @@ impl ProgressDedup {
     }
 }
 
-/// 「正在替换」标志的 RAII 守卫：Drop 时复位，让「校验提前 return」「线程正常收尾」「线程 panic」 三条路径共用同一出口。
+/// 「正在写 config.xml / 存档快照」的全局互斥失败文案。
+/// 批量替换、批次自动替换、单人保存/微调/重掷、切档切组都写同一份 live config.xml 与快照，
+/// 任何一方在写期间其他方都必须被明确拒绝，不能靠 UI 护栏（护栏在队列 finished 后已解除）。
+const BUSY_WRITING: &str = "正在写入 config.xml（替换或自动替换进行中），请等它完成后再操作";
+
+/// 「正在替换/写入」标志的 RAII 守卫：Drop 时复位，让「校验提前 return」「线程正常收尾」「线程 panic」 三条路径共用同一出口。
 /// 只靠 store(false) 不行：复位点与线程末尾相隔很远，中间任何一次 panic 都会跳过复位：running 永久为 true，导致界面全局禁用且无法再发起替换。
+///
+/// 【acquire 是统一的写锁入口】所有会改 config.xml/快照的命令都必须先 `acquire` 并持有到写完：
+/// 只有「检查再写」会留下检查与写之间的窗口，自动替换的批次写盘正好落在这种窗口里。
 struct RunningGuard(Arc<AtomicBool>);
 
 impl RunningGuard {
+    /// 原子地占用标志；已被占用返回 None（调用方据此明确拒绝/跳过，不得继续写）。
+    fn acquire(flag: &Arc<AtomicBool>) -> Option<Self> {
+        flag.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| RunningGuard(Arc::clone(flag)))
+    }
+
     /// 主动复位。**三处补发 `replace:finished` 的调用方（正常收尾、线程 panic、自动扫描失败）
     /// 都必须先调它、再 emit。**
     /// 【为什么不能只靠 Drop】Drop 要等线程闭包结束，而它前面那句 `app.emit` 是把事件投递给主线程
@@ -797,7 +842,7 @@ struct ReplaceCtx {
 fn fallback_roster_meta(roster: &[PlayerRecord]) -> RosterSummary {
     RosterSummary {
         total: roster.len(),
-        newgan: roster.iter().filter(|r| r.uid.starts_with(crate::rtf_scanner::NEWGAN_UID_PREFIX)).count(),
+        newgen: roster.iter().filter(|r| r.uid.starts_with(crate::rtf_scanner::NEWGEN_UID_PREFIX)).count(),
         detailed: roster.iter().any(|r| r.detailed.is_some()),
         format: "FM 存档名单",
         format_code: crate::rtf_scanner::RtfFormat::ExtPlayer,
@@ -918,8 +963,7 @@ impl ReplaceCtx {
         if matches!(result.outcome, Outcome::Finished) {
             *self.mapping_cache.lock().unwrap() = mapping.clone();
         }
-        // 【索引回填】本轮现场扫盘的话，把索引连同目录签名写回缓存，下次同目录只付签名比对成本，省掉整包重扫
-        // （实测：旧口径单线程 14.6–39 s，改并行 + `file_type()` 后约 0.13 s）。
+        // 【索引回填】本轮现场扫盘的话，把索引连同目录签名写回缓存，下次同目录只付签名比对成本，省掉整包重扫。
         // 签名复用线程开头那份 want_sig：替换只写 config.xml 与 config_backup_*.xml，两者都不入签名，
         // 所以 want_sig 此刻仍代表磁盘现状；包被外部改动则下次签不上 → 重扫（失败方向安全）。
         // 命中缓存（fresh_scan 为 None）与失败/取消都不动缓存。
@@ -1013,7 +1057,7 @@ impl ReplaceCtx {
 /// 【为什么问在发起前，而不是等流水线报错】流水线的写前拦截（replace_flow::run_body）只会中止，
 /// 于是「我就是要把这个 config.xml 清空」这个合法意图在应用里没有通路（绕过守卫只剩手工删档景文件）。
 /// 预检把选择权前置：确认过的这一轮带 allow_blank 发起，那条拦截改为记 WARN 后照写。
-/// 【条数优先取快照缓存】命中即免解析；未命中才整表解析（15 万行实测 1.4–1.5 s），并按条数上报
+/// 【条数优先取快照缓存】命中即免解析；未命中才整表解析（秒级阻塞），并按条数上报
 /// 进度。所以本命令是 async —— 同步命令跑在主线程上，会把界面重绘和 task:progress 一起堵住。
 #[tauri::command]
 pub async fn preflight_replace(
@@ -1065,12 +1109,12 @@ pub async fn preflight_replace(
 /// app 用于在线程里向前端 emit 事件；args 是前端传来的参数。
 #[tauri::command]
 pub fn start_replace(app: AppHandle, state: State<'_, AppState>, args: ReplaceArgs) -> Result<(), String> {
-    // swap(true) 原子地把 running 置 true 并返回旧值；旧值已是 true 说明有任务在跑，拒绝重入。
-    if state.running.swap(true, Ordering::SeqCst) {
-        return Err("已有替换任务在执行".into());
-    }
+    // 统一写锁：与自动替换/单人保存/切档切组共用同一个 running 标志。
+    // 已被占用时不得用 swap 强行置位（那会把对方的锁「续租」），直接明确拒绝。
+    let Some(running) = RunningGuard::acquire(&state.running) else {
+        return Err(BUSY_WRITING.into());
+    };
     // 从这里起下面的每条提前 return、以及后台线程的整个生命周期，都由这个守卫负责复位。
-    let running = RunningGuard(Arc::clone(&state.running));
     state.cancel.store(false, Ordering::SeqCst);
     // 先取组目录与该档当前组的存档快照路径，随即释锁（不能把 Mutex 带进新线程）。
     // 快照路径用于替换成功后把新 config.xml 同步到该档快照位置。
@@ -1098,7 +1142,7 @@ pub fn start_replace(app: AppHandle, state: State<'_, AppState>, args: ReplaceAr
     let params = ReplaceParams {
         img_dir,
         mode,
-        filter_newgen: args.filter_newgan,
+        filter_newgen: args.filter_newgen,
         allow_duplicates: args.allow_duplicates,
         save_backup: args.save_backup,
         allow_blank: args.allow_blank,
@@ -1163,11 +1207,17 @@ pub fn replace_single_face(
     image_path: String,
     save_backup: bool,
 ) -> Result<bool, String> {
+    // 单人微调会「快照恢复 → 改行 → 写回」，与批量替换/批次自动替换共用同一份 live config.xml。
+    let Some(_write_guard) = RunningGuard::acquire(&state.running) else {
+        state.logger.warn("viewer", "单人换脸被拒绝：其他写档任务正在进行");
+        return Err(BUSY_WRITING.into());
+    };
     // 手动「单人微调」只改已有映射行；没有该 UID 就报未命中，不擅自给包加行。
     replace_single_face_impl(&state, uid, image_path, save_backup, false)
 }
 
 /// 单人换脸主体。`insert_missing=true`（仅「保存并替换」传）时，映射表没有该 UID 就追加一条新记录。
+/// 【调用约定】调用方必须已持有 `RunningGuard`（写锁），本函数不再自行检查/占用。
 fn replace_single_face_impl(
     state: &State<'_, AppState>,
     uid: String,
@@ -1176,11 +1226,6 @@ fn replace_single_face_impl(
     insert_missing: bool,
 ) -> Result<bool, String> {
     let uid = uid.trim().to_string();
-    // 【与批量替换互斥】两边都写同一个 live config.xml，并发必有一方被无声吞掉——这里的拒绝是唯一能让用户看见的机会。
-    if state.running.load(Ordering::SeqCst) {
-        state.logger.warn("viewer", "单人换脸被拒绝：批量替换正在进行");
-        return Err("批量替换正在进行，请等它完成或先取消，再做单人微调".into());
-    }
     // 先取当前组目录（parse_image_path_in_pack 需要它来判定"图片是否在包根"）。
     let img_dir = {
         let pm = state.pm.lock().unwrap();
@@ -1272,11 +1317,11 @@ fn sync_live_to_snapshot(state: &State<'_, AppState>, snap: &Path, img_dir: &str
 #[tauri::command]
 pub fn reset_single_face(state: State<'_, AppState>, uid: String, save_backup: bool) -> Result<bool, String> {
     let uid = uid.trim().to_string();
-    // 【与批量替换互斥】同 replace_single_face：两边写的是同一个 live config.xml，并发必有一方被吞。
-    if state.running.load(Ordering::SeqCst) {
-        state.logger.warn("viewer", "单人重掷被拒绝：批量替换正在进行");
-        return Err("批量替换正在进行，请等它完成或先取消，再做单人微调".into());
-    }
+    // 重掷同样「快照恢复 → 抽图 → 写回」，与批量替换/批次自动替换共用写锁。
+    let Some(_write_guard) = RunningGuard::acquire(&state.running) else {
+        state.logger.warn("viewer", "单人重掷被拒绝：其他写档任务正在进行");
+        return Err(BUSY_WRITING.into());
+    };
     let img_dir = {
         let pm = state.pm.lock().unwrap();
         pm.cur_group.clone().ok_or("当前没有选中组")?
@@ -1295,7 +1340,7 @@ pub fn reset_single_face(state: State<'_, AppState>, uid: String, save_backup: b
     }
     // 抽图对象是名单记录（规则检索靠国籍/种族码），从名单缓存取；两种 UID 形态都试。
     let record = {
-        let variants = xml_parser::with_newgan_prefix_variants(&uid);
+        let variants = xml_parser::with_newgen_prefix_variants(&uid);
         let cache = state.rtf_cache.lock().unwrap();
         cache.iter().find(|p| variants.contains(&p.uid)).cloned()
     };
@@ -1384,7 +1429,7 @@ pub fn reset_single_face(state: State<'_, AppState>, uid: String, save_backup: b
 pub fn preview_player(state: State<'_, AppState>, uid: String) -> Result<PlayerPreview, String> {
     let uid = uid.trim().to_string();
     // UID 可能带 r- 也可能不带，两种形态都试。
-    let variants = xml_parser::with_newgan_prefix_variants(&uid);
+    let variants = xml_parser::with_newgen_prefix_variants(&uid);
     // 1) 先从最近一次批量映射缓存里找。
     let mut mapping = {
         let cache = state.mapping_cache.lock().unwrap();
@@ -1445,7 +1490,7 @@ pub async fn query_avatars(
     // 变体 → 原始 UID：同一球员在缓存里可能带 r- 也可能不带（与单人预览同一口径）。
     let mut variants: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for uid in &uids {
-        for v in xml_parser::with_newgan_prefix_variants(uid.trim()) {
+        for v in xml_parser::with_newgen_prefix_variants(uid.trim()) {
             variants.entry(v).or_insert_with(|| uid.clone());
         }
     }
@@ -1484,7 +1529,7 @@ pub async fn query_avatars(
                     if found.contains_key(uid) {
                         continue;
                     }
-                    if let Some(m) = xml_parser::with_newgan_prefix_variants(uid.trim()).iter().find_map(|v| xml.get(v))
+                    if let Some(m) = xml_parser::with_newgen_prefix_variants(uid.trim()).iter().find_map(|v| xml.get(v))
                     {
                         found.insert(uid.clone(), m.clone());
                     }
@@ -1519,9 +1564,18 @@ pub struct PlayerChunk {
 /// 名单预览分块取数：`limit` 夹到 1..=65536（是传输块大小，与 UI 每页行数无关）；
 /// `offset >= total` 返回空 items 且 total 不变（换代竞争下前端据 total 判重取）；
 /// 锁内对缓存切片、只 clone 当块，避免整份大名单逐次复制。
+/// 【为什么是 async】同步命令在主线程执行：十几万行连续分块时，克隆与响应序列化会把
+/// GUI 线程占满，期间界面整体发卡。放后台线程只影响这一条命令。
 #[tauri::command]
-pub fn query_players_chunk(state: State<'_, AppState>, offset: usize, limit: usize) -> Result<PlayerChunk, String> {
-    Ok(query_players_chunk_of(&state.rtf_cache, offset, limit))
+pub async fn query_players_chunk(
+    state: State<'_, AppState>,
+    offset: usize,
+    limit: usize,
+) -> Result<PlayerChunk, String> {
+    let cache = Arc::clone(&state.rtf_cache);
+    tauri::async_runtime::spawn_blocking(move || query_players_chunk_of(&cache, offset, limit))
+        .await
+        .map_err(|e| format!("名单分块读取的后台线程异常退出：{e}"))
 }
 
 /// query_players_chunk 的切片主体（State 不可在单测构造，抽出可测部分锁死边界行为）。
@@ -2234,7 +2288,7 @@ fn pick_existing_pool(img_dir: &Path, primary_nat: &str, eth: &str) -> String {
 /// 【为何复用标准二】它就是「名单国籍 → 头像包目录」的既有唯一口径；另写一套会让生成落点与
 /// 抽图归属分叉。只影响图放哪个子目录——from 由落点反推，不会写错映射。
 fn derive_pool(state: &State<'_, AppState>, img_dir: &str, uid: &str) -> String {
-    let variants = xml_parser::with_newgan_prefix_variants(uid);
+    let variants = xml_parser::with_newgen_prefix_variants(uid);
     let rec = {
         let cache = state.rtf_cache.lock().unwrap();
         cache.iter().find(|p| variants.contains(&p.uid)).cloned()
@@ -2256,7 +2310,7 @@ fn derive_pool(state: &State<'_, AppState>, img_dir: &str, uid: &str) -> String 
 /// 取数顺序：最近一次替换的映射缓存 → 本档本组快照 → 当前头像包的 live config.xml → 按国籍推导。
 /// 前三级都查不到（球员在这个包里本来就没有脸）才推导；全落空则返回空串，落 `_generated/` 根。
 fn resolve_pool(state: &State<'_, AppState>, uid: &str) -> String {
-    let variants = xml_parser::with_newgan_prefix_variants(uid);
+    let variants = xml_parser::with_newgen_prefix_variants(uid);
     let mut mapping = {
         let cache = state.mapping_cache.lock().unwrap();
         cache.iter().find(|m| variants.contains(&m.uid)).cloned()
@@ -2316,7 +2370,8 @@ pub struct SaveReplaceResult {
 /// 「保存并替换」：把 .imgtmp 里的生成图落盘到 `<当前组>/_generated/<池>/`，再复用单人换脸链
 /// （互斥检查/快照归位/改 config.xml/缓存同步）；映射表没有该 UID 时追加一条（insert_missing）。
 /// `rel_target` 是弹窗里确认过的相对路径（相对 `_generated`）；None/空 → 按球员所属池自动生成。
-/// 【为什么是同步 fn】：内部无 await 点，重活是同步 XML 链路，Tauri 同步命令跑在命令线程池不卡 UI。
+/// 【为什么是同步 fn】内部无 await 点。注意 Tauri 同步命令跑在主线程：这里只承接「单张手动保存」，
+/// 批量场景不走它——收尾替换由 auto_replace_batch_inner 一轮写完（见其注释）。
 #[tauri::command]
 pub fn save_and_replace(
     state: State<'_, AppState>,
@@ -2326,12 +2381,12 @@ pub fn save_and_replace(
     save_backup: bool,
 ) -> Result<SaveReplaceResult, String> {
     let uid = uid.trim().to_string();
-    // ① 批量互斥前置检查：把失败挡在复制文件之前，磁盘上不会留下半成品。
-    //    replace_single_face 内部还会再查一次 running（双保险，拒绝文案与其对齐）。
-    if state.running.load(Ordering::SeqCst) {
-        state.logger.warn("image_ai", "保存并替换被拒绝：批量替换正在进行");
-        return Err("批量替换正在进行，请等它完成或先取消，再做单人微调".into());
-    }
+    // ① 统一写锁：保存链路包含「复制图片 → 改 config.xml → 同步快照」，必须整段持锁；
+    //    只做检查不占锁，检查与写之间仍会被自动替换插进来（原实现的窗口）。
+    let Some(_write_guard) = RunningGuard::acquire(&state.running) else {
+        state.logger.warn("image_ai", "保存并替换被拒绝：其他写档任务正在进行");
+        return Err(BUSY_WRITING.into());
+    };
     // ② 短锁取生效配置里的命名模板（clone 一份字符串即放锁，锁内不做任何重活）。
     let pattern = state.image.lock().unwrap().settings.naming_pattern.clone();
     // ③ 源文件：.imgtmp 按 image_id 找（扩展名不写死，见 find_tmp_image）。
@@ -2379,6 +2434,365 @@ pub fn save_and_replace(
         },
         replaced,
     })
+}
+
+// ===================== 「全自动」批次的收尾自动替换（批次级写盘） ================================================
+
+/// 收尾自动替换的事件名（前端 listen("gen:queue:autoreplace")）。
+/// 与 gen:queue:finished 分开推：替换在 finished 之后才执行（一轮落盘 + 一轮写表），结果独立汇总。
+pub const GEN_QUEUE_AUTOREPLACE_EVENT: &str = "gen:queue:autoreplace";
+
+/// 收尾自动替换开始写盘的事件名：前端据此进入「正在写入 config.xml」态并禁用切档/保存。
+/// 结束一定伴随 GEN_QUEUE_AUTOREPLACE_EVENT（即使 0 条可写也会发，防止前端一直停在写入态）。
+pub const GEN_QUEUE_AUTOREPLACE_START_EVENT: &str = "gen:queue:autoreplace:start";
+
+/// 前端未提供批次 id 时的兜底序号（正常流程由前端生成并随 start_queue 传入，见 queueStart）。
+static AUTO_REPLACE_BATCH_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// 「收尾替换开始」事件载荷：batchId 用于前端丢弃上一批迟到的事件。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AutoReplaceStartPayload {
+    batch_id: String,
+}
+
+/// 「收尾替换汇总」事件载荷：batchId（前端按它过滤旧批）+ 独立成块的 summary。
+/// 【为什么不用 flatten】平铺时汇总字段一增一减都会自动流进事件契约，前端只能跟着漂；
+/// 分层后事件形状固定为 `{ batchId, summary }`，summary 自身的演化与事件协议解耦。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AutoReplaceEventPayload {
+    batch_id: String,
+    summary: AutoReplaceSummary,
+}
+
+/// 批次自动替换的收尾汇总（gen:queue:autoreplace 载荷；camelCase 对齐前端 types.ts）。
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoReplaceSummary {
+    /// 本批成功出图、参与自动替换的条目数
+    pub total: u32,
+    /// 映射已写入 config.xml 的条数（命中改写或追加）
+    pub applied: u32,
+    /// 图片已落盘但映射未写入（config.xml 缺失/无法追加/整轮改写失败）
+    pub missed: u32,
+    /// 图片落盘阶段就失败的条数（临时图不存在、复制失败等）
+    pub failed: u32,
+}
+
+/// 批次启动时固化的替换作用域：收尾替换只写这份档/组的文件，运行中切档/切组不影响本批
+/// （队列条目本就绑定入队时的工作区；这也是把替换从前端逐张 IPC 挪到后端的原因之一——
+/// 前端只能读「当前」作用域，收尾积压时读到谁全看运气）。
+struct AutoReplaceScope {
+    img_dir: String,
+    snap: PathBuf,
+    save_backup: bool,
+}
+
+/// 本批里「成功出图」的条目：返回 (uid, 第一张图 id)，按 batch_ids 顺序。
+/// 失败/取消条目不替换；成功条目取第一张图（config.xml 一人一行，n>1 的其余图留画廊）。
+/// 【同一球员在本批出现多次 → 只留一条】队列是人手动勾出来的，同一 UID 可能被入队两次。
+/// 若照样逐条落盘，两张图会各占一个文件名，而映射只有一行（后写者胜）——先落的那张就没有
+/// 任何映射指向它，永远留在 `_generated/` 里成为孤儿。这里按最后一次的出图合成一条并留痕。
+/// 【收尾替换的唯一圈定口径】正常写表与「撞车让路」两条路径都从这里取数：
+/// 汇总的 total 才在两边都是「本批成功出图、参与替换的条目数」，不会一条路按成功数、
+/// 另一条路按排队数。上一轮遗留的成功条目不在 batch_ids 里，不会被重写。
+fn successful_batch_images(
+    queue: &Mutex<gen_queue::QueueState>,
+    batch_ids: &[String],
+    logger: &impl LogSink,
+) -> Vec<(String, String)> {
+    let (out, dup) = {
+        let q = queue.lock().unwrap();
+        let mut out: Vec<(String, String)> = Vec::with_capacity(batch_ids.len());
+        // uid → out 中的下标（借用 q，故只在锁作用域内存在）
+        let mut seen: HashMap<&str, usize> = HashMap::with_capacity(batch_ids.len());
+        let mut dup = 0usize;
+        for id in batch_ids {
+            let Some(e) = q.entries.iter().find(|e| e.id == *id) else { continue };
+            if e.status != gen_queue::QueueStatus::Success || e.images.is_empty() {
+                continue;
+            }
+            let image = e.images[0].id.clone();
+            match seen.get(e.uid.as_str()) {
+                Some(&i) => {
+                    out[i].1 = image; // 同一球员更晚的那条：覆盖出图，位置留在首次出现处
+                    dup += 1;
+                }
+                None => {
+                    seen.insert(e.uid.as_str(), out.len());
+                    out.push((e.uid.clone(), image));
+                }
+            }
+        }
+        (out, dup)
+    };
+    if dup > 0 {
+        logger.warn(
+            "image_ai",
+            format!(
+                "本批有 {dup} 条与同一球员重复：只按最后一次的出图写入 config.xml（一人一行），先前的图仅留在画廊"
+            ),
+        );
+    }
+    out
+}
+
+/// 批次自动替换的主体：入参全部显式（不走 State），单测直接钉行为。
+/// 【执行时机】run_queue 全部收尾后调用**一次**：本批成功条目（含取消后仍在跑、自然收尾的那部分）
+/// 逐张落盘 `_generated/<池>/`（每张一个文件，无可合并），随后**一轮**完成 config.xml 的
+/// 改写、备份与快照同步。
+/// 【为什么不是逐张走 save_and_replace】单张链每张都要「快照恢复 → 整读 → 备份 → 整写 → 快照回写」
+/// （见 replace_single_face_impl），且 save_and_replace 是同步命令跑在主线程；批量 100 张 × 10 MB
+/// 量级 config.xml 即数 GB I/O 加主线程长卡顿，备份轮转只留 5 份还会把批次前状态挤掉——整批不可回滚。
+/// pool_of：uid → 所属池（生产 = resolve_pool；测试传替身）。
+fn auto_replace_batch_inner(
+    queue: &Mutex<gen_queue::QueueState>,
+    batch_ids: &[String],
+    scope: &AutoReplaceScope,
+    data_dir: &Path,
+    pattern: &str,
+    pool_of: &dyn Fn(&str) -> String,
+    mapping_cache: &Mutex<Vec<MappingEntry>>,
+    snapshot_cache: &Mutex<Option<SnapshotCache>>,
+    logger: &impl LogSink,
+) -> AutoReplaceSummary {
+    // 只取本批启动时圈定的条目（圈定口径见 successful_batch_images）。
+    let picked = successful_batch_images(queue, batch_ids, logger);
+    let mut summary =
+        AutoReplaceSummary { total: picked.len() as u32, applied: 0, missed: 0, failed: 0 };
+    if picked.is_empty() {
+        return summary;
+    }
+    let img_dir = Path::new(&scope.img_dir);
+    let base = img_dir.join(GENERATED_DIR);
+    // ① 逐张落盘：失败逐条计数并跳过，不拖累整批（与单张链同一口径：画廊记录失败只告警）。
+    let mut mappings: Vec<(String, String, String)> = Vec::with_capacity(picked.len());
+    for (uid, image_id) in &picked {
+        let uid = uid.trim().to_string();
+        let saved: Result<(String, String), String> = (|| {
+            let src = find_tmp_image(&image_ai::tmp_dir(data_dir), image_id)?;
+            let pool = pool_of(&uid);
+            let (target, _) = plan_save_target(&base, &pool, pattern, &uid, None)?;
+            let target_dir = target.parent().unwrap_or(base.as_path());
+            std::fs::create_dir_all(target_dir)
+                .map_err(|e| format!("创建生成图目录失败（{}）: {e}", target_dir.display()))?;
+            json_store::copy_atomic(&src, &target)?;
+            if let Err(e) = image_ai::record_saved_image(data_dir, image_id, &target) {
+                logger.warn("image_ai", format!("保存落点写入画廊记录失败（{image_id}）: {e}"));
+            }
+            // 映射的 from = 落点相对包根的目录 + 文件名（与单张链 replace_single_face_impl 同一推导）。
+            let target_str = target.to_string_lossy().to_string();
+            xml_parser::parse_image_path_in_pack(&scope.img_dir, &target_str)
+                .ok_or_else(|| format!("落点不在头像包内（{target_str}）"))
+        })();
+        match saved {
+            Ok((pack, image)) => mappings.push((uid, pack, image)),
+            Err(e) => {
+                summary.failed += 1;
+                logger.warn("image_ai", format!("自动替换落盘失败（{uid}）：{e}"));
+            }
+        }
+    }
+    // ② 一轮改写 config.xml：前置条件是「本档快照存在且能恢复到 live」。
+    //    快照是 live 归属的唯一判据：缺失/恢复失败都不得继续改 live，否则会把别档残留
+    //    原样固化成当前档的快照（串档）。此时图片已落盘，按「未写入」计数并由调用方提示。
+    if !mappings.is_empty() {
+        match apply_auto_replace_mappings(
+            img_dir,
+            &scope.snap,
+            &mappings,
+            scope.save_backup,
+            mapping_cache,
+            snapshot_cache,
+            logger,
+        ) {
+            Ok(results) => {
+                for hit in &results {
+                    if *hit {
+                        summary.applied += 1;
+                    } else {
+                        summary.missed += 1;
+                    }
+                }
+            }
+            Err(e) => {
+                summary.missed += mappings.len() as u32;
+                // 只断言确定的事：没有映射写进去、快照没动。live 是否已被归位由归位处自己的日志说明。
+                logger.error(
+                    "image_ai",
+                    format!(
+                        "自动替换已中止：{e}；没有写入任何映射，存档快照未改动（图片已落盘，可稍后手动「保存并替换」）"
+                    ),
+                );
+            }
+        }
+    }
+    logger.info(
+        "image_ai",
+        format!(
+            "全自动批次自动替换完成：写入 {}/{} 条（未写入 {}，落盘失败 {}）→ {}",
+            summary.applied, summary.total, summary.missed, summary.failed, scope.img_dir
+        ),
+    );
+    summary
+}
+
+/// 批次自动替换的「写表」一段：快照归位 → 批量改行/追加 → 缓存与快照同步。
+/// 【快照是硬前置条件】live config.xml 全档共享，没有别的信号能判断它属于哪一档；
+/// 快照缺失或恢复失败时必须整批中止，绝不能把当前 live 当作本档内容继续写——
+/// 否则会把别档残留固化成当前档的快照（串档）。口径与单张链「无快照即拒绝」一致。
+/// 【归位不是无条件覆盖】live 与快照一致就不写；不一致（切档恢复被跳过、手工编辑过）才归位，
+/// 并在归位前留痕——开了备份时备份的正是被盖掉的那份 live。
+/// 【写失败/零命中都不同步快照】只有 replace_many_lines 成功且至少命中一条时才 live→快照；
+/// 否则保持快照原样，避免白轮转备份或把错误内容固化进快照。
+fn apply_auto_replace_mappings(
+    img_dir: &Path,
+    snap: &Path,
+    mappings: &[(String, String, String)],
+    save_backup: bool,
+    mapping_cache: &Mutex<Vec<MappingEntry>>,
+    snapshot_cache: &Mutex<Option<SnapshotCache>>,
+    logger: &impl LogSink,
+) -> Result<Vec<bool>, String> {
+    if !snap.is_file() {
+        return Err(format!(
+            "本档在当前头像包还没有存档快照（{}），无法确定 live config.xml 的归属",
+            snap.display()
+        ));
+    }
+    // 【归位前先比对】live 与快照逐字节一致时根本不用覆盖（省掉一次整份写），这也是常态。
+    // 不一致才是需要留痕的异常：切档恢复被静默跳过、用户在文本编辑器里改过 config.xml，
+    // 都会让 live 带上快照里没有的内容——归位会把这部分内容盖掉，所以必须先说清楚。
+    // 读不出（权限/占用）按「不一致」处理：照常走归位，由下面的 copy_atomic 给出真实错误。
+    let live_path = img_dir.join("config.xml");
+    let live_bytes = std::fs::read(&live_path).ok();
+    let snap_bytes = std::fs::read(snap).ok();
+    let aligned = matches!((&live_bytes, &snap_bytes), (Some(l), Some(s)) if l == s);
+    // 【备份必须早于归位】开了「写入前备份」且 live 与快照不一致时：备份落在归位之前，
+    // 保住的才是改动前的真实状态；归位之后再备，备出来的与快照一字不差，白占一个轮转槽位，
+    // 用户想找回的「归位前那份」反倒没留下。此时下面的批量改行不再重复备份。
+    let backed_up = if aligned {
+        false
+    } else {
+        if let (Some(l), Some(s)) = (&live_bytes, &snap_bytes) {
+            logger.warn(
+                "image_ai",
+                format!(
+                    "live config.xml 与本档快照不一致（live {} 字节 / 快照 {} 字节），将按快照归位、覆盖 live",
+                    l.len(),
+                    s.len()
+                ),
+            );
+        }
+        // 备份失败就停在这里：live 一个字节都还没动，带着「没备份成功」继续覆盖才是真危险。
+        let backed_up = if save_backup && live_bytes.is_some() {
+            xml_parser::backup_rotation(&live_path, img_dir)
+                .map_err(|e| format!("归位前备份 live config.xml 失败，未归位也未改写：{e}"))?;
+            true
+        } else {
+            false
+        };
+        json_store::copy_atomic(snap, &live_path)
+            .map_err(|e| format!("恢复本档现有映射失败（{}）：{e}", snap.display()))?;
+        logger.info("image_ai", "已按本档快照归位 live config.xml");
+        backed_up
+    };
+    let results = xml_parser::replace_many_lines(img_dir, mappings, save_backup && !backed_up)?;
+    // 【未命中就不动快照】results 全 false 说明 replace_many_lines 一行都没写（其内部 changed=false）；
+    // 此时再 overwrite_snapshot 只是把刚归位的 live 原样写回，白轮转一份快照备份。
+    // 写失败（Err）已在上一行经 `?` 提前返回，同样不会走到快照同步。
+    if !results.iter().any(|hit| *hit) {
+        // 措辞只说确定的事实：没有写入任何映射、快照未动。live 此刻是否被归位过，
+        // 由上面归位时的那条日志负责说明，这里不再断言「config.xml 未改动」。
+        logger.warn(
+            "image_ai",
+            "自动替换未命中任何映射行：没有写入任何映射，存档快照未改动",
+        );
+        return Ok(results);
+    }
+    // 内存映射缓存同步（与 replace_single_face_impl 同口径）：预览不必等下次整表解析。
+    {
+        let mut cache = mapping_cache.lock().unwrap();
+        for ((uid, pack, image), hit) in mappings.iter().zip(results.iter()) {
+            if !hit {
+                continue;
+            }
+            match cache.iter_mut().find(|m| m.uid == *uid) {
+                Some(m) => {
+                    m.ethnicity = pack.clone();
+                    m.image = image.clone();
+                }
+                None => cache.push(MappingEntry {
+                    uid: uid.clone(),
+                    ethnicity: pack.clone(),
+                    image: image.clone(),
+                }),
+            }
+        }
+    }
+    // 快照同步一轮：live → 本档快照整份覆盖（自带轮转备份），快照预览缓存命中的条目就地更新。
+    match xml_parser::overwrite_snapshot(&img_dir.join("config.xml"), snap) {
+        Ok(_) => {
+            let snap_str = snap.to_string_lossy().to_string();
+            let mut cache = snapshot_cache.lock().unwrap();
+            if let Some(c) = cache.as_mut() {
+                if c.xml_path == snap_str {
+                    for ((uid, pack, image), hit) in mappings.iter().zip(results.iter()) {
+                        if !hit {
+                            continue;
+                        }
+                        match c.entries.iter_mut().find(|e| e.uid == *uid) {
+                            Some(e) => {
+                                e.ethnicity = pack.clone();
+                                e.image = image.clone();
+                            }
+                            None => c.entries.push(MappingEntry {
+                                uid: uid.clone(),
+                                ethnicity: pack.clone(),
+                                image: image.clone(),
+                            }),
+                        }
+                    }
+                }
+            }
+        }
+        Err(e) => logger.warn("image_ai", format!("自动替换同步存档快照失败：{e}")),
+    }
+    Ok(results)
+}
+
+/// 生产接线：从 AppState 取队列/缓存/配置，池解析走 resolve_pool。
+/// 【持锁写完】进入即占用全局写锁（running）并持有到整批落盘/写表/同步快照结束；
+/// 期间切档切组、单人保存、批量替换、新批次启动都会被明确拒绝/跳过。
+/// 与手动批量替换撞车时整批让路（日志留痕，图仍在画廊可手动保存）。
+fn run_auto_replace_batch(
+    state: &State<'_, AppState>,
+    batch_ids: Vec<String>,
+    scope: AutoReplaceScope,
+) -> AutoReplaceSummary {
+    let Some(_write_guard) = RunningGuard::acquire(&state.running) else {
+        state.logger.warn(
+            "image_ai",
+            "全自动收尾替换被跳过：其他写档任务（批量替换/单人保存/切档）正在进行（图片已在画廊，可稍后手动「保存并替换」）",
+        );
+        // 汇总口径与正常路径一致：total/missed 都按「本批成功出图的条目数」计，
+        // 不把生成失败/取消的条目也算成「未写入」。图仍在画廊，可稍后手动「保存并替换」。
+        let total = successful_batch_images(&state.queue, &batch_ids, &*state.logger).len() as u32;
+        return AutoReplaceSummary { total, applied: 0, missed: total, failed: 0 };
+    };
+    let pattern = state.image.lock().unwrap().settings.naming_pattern.clone();
+    auto_replace_batch_inner(
+        &state.queue,
+        &batch_ids,
+        &scope,
+        &state.data_dir,
+        &pattern,
+        &|uid: &str| resolve_pool(state, uid),
+        &state.mapping_cache,
+        &state.snapshot_cache,
+        &*state.logger,
+    )
 }
 
 /// 「保存并替换」的落点预览：`base` = `<当前组>/_generated` 的绝对路径，`rel` = 相对 base 的可编辑部分
@@ -2457,20 +2871,57 @@ pub fn clear_queue(state: State<'_, AppState>) -> Result<Vec<gen_queue::QueueEnt
 /// settings.concurrency 无 UI 入口、也未经产品确认，故不参与实际调度。
 const QUEUE_CONCURRENCY: u32 = 1;
 
+/// 本批要跑的条目：`Queued ∩ 选中集`（ids = None 表示全部排队条目），保持队列顺序。
+/// 与 run_queue 的筛选同口径；收尾自动替换的 `batch_ids` 只认这一份——上一轮遗留的成功条目
+/// 不在其中，不得被重写。
+fn selected_queued_entries<'a>(
+    entries: &'a [gen_queue::QueueEntry],
+    ids: Option<&[String]>,
+) -> Vec<&'a gen_queue::QueueEntry> {
+    let allow: Option<std::collections::HashSet<&str>> =
+        ids.map(|v| v.iter().map(String::as_str).collect());
+    entries
+        .iter()
+        .filter(|e| e.status == gen_queue::QueueStatus::Queued)
+        .filter(|e| allow.as_ref().is_none_or(|a| a.contains(e.id.as_str())))
+        .collect()
+}
+
 /// 启动批量生成：校验通过后把队列交给后台异步任务，命令本身立即返回。
 /// 进度经事件推送（gen:queue:progress / gen:queue:finished），前端另行 query_queue 拉快照。
+///
+/// 【auto_replace = 「全自动」批次的收尾自动替换】true 时后台任务在 run_queue 收尾后
+/// **一次性**应用本批成功条目（见 auto_replace_batch_inner）：一轮写 config.xml、一份备份，
+/// 结果经 gen:queue:autoreplace 汇总推送。作用域（档/组/备份开关）在启动这一刻固化。
+/// 【生成不因写表条件被拦】收尾替换需要的存档快照缺失时照样启动：只记一条 WARN，
+/// 收尾汇总里按「未写入」计——图片仍会生成并落进头像包的 _generated 目录。
 #[tauri::command]
 pub async fn start_queue(
     app: AppHandle,
     state: State<'_, AppState>,
     ids: Option<Vec<String>>,
+    auto_replace: Option<bool>,
+    save_backup: Option<bool>,
+    batch_id: Option<String>,
 ) -> Result<(), image_ai::ImageGenError> {
+    // 前端生成并传入批次 id（保证「新一轮一开始」就有自己的标识，旧批迟到事件可被丢弃）；
+    // 旧前端未传时用后端序号兜底，仅影响事件关联、不影响队列行为。
+    let batch_id = batch_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| format!("server-{}", AUTO_REPLACE_BATCH_SEQ.fetch_add(1, Ordering::Relaxed)));
+    // 写档期间不启动新批次：旧批的收尾自动替换与新批生成可以并行（生成不写表），
+    // 但两批的收尾替换会抢同一份 config.xml；这里先挡掉「写盘时又开批」的入口。
+    if state.running.load(Ordering::SeqCst) {
+        return Err(image_ai::ImageGenError::internal(BUSY_WRITING));
+    }
     // 出锁前把后台任务需要的全部数据 clone 下来：std Mutex 绝不跨 await 持有。
     // 锁序固定为 image → image_keys → queue（与 generate_image 的 image → image_keys 同序）；
     // 每把锁都在各自语句末尾即释放，不与下一把嵌套持有——全仓单序可排除交叉加锁的死锁面。
     let cfg = state.image.lock().unwrap().clone();
     let keys = state.image_keys.lock().unwrap().clone();
-    // queue 最后锁：重入检查与逐条 Key 校验都在这一层内完成（与在跑状态同源）。
+    // queue 最后锁：重入检查、逐条 Key 校验与本批条目圈定都在这一层内完成（与在跑状态同源）。
+    let mut batch_ids: Vec<String> = Vec::new();
     {
         let q = state.queue.lock().unwrap();
         // 已有任务在跑（存在 Running 条目）：拒绝重入。
@@ -2480,14 +2931,11 @@ pub async fn start_queue(
         // 逐条校验**本次要跑**的条目 Key，任一缺失就整批不启动（跑一半才失败会白白烧掉前几条配额）；
         // 免 Key 协议（本地 ComfyUI）直接放行，口径与 generate_image 一致。
         // 只校验选中项：未选中的条目这次不提交，它们的 Key 缺不缺与本次无关。
-        let allow: Option<std::collections::HashSet<&str>> =
-            ids.as_ref().map(|v| v.iter().map(String::as_str).collect());
-        for e in q
-            .entries
-            .iter()
-            .filter(|e| e.status == gen_queue::QueueStatus::Queued)
-            .filter(|e| allow.as_ref().is_none_or(|a| a.contains(e.id.as_str())))
-        {
+        // 同一份选择结果既用于 Key 校验，也作为收尾自动替换的 batch_ids（上一轮遗留的成功条目不在内）。
+        let picked = selected_queued_entries(&q.entries, ids.as_deref());
+        batch_ids.reserve(picked.len());
+        for e in picked {
+            batch_ids.push(e.id.clone());
             let needs_key = cfg.provider(&e.req.provider_id).map(|p| p.kind.needs_key()).unwrap_or(true);
             if !needs_key {
                 continue;
@@ -2498,12 +2946,39 @@ pub async fn start_queue(
             }
         }
     }
-    let sink: Arc<dyn gen_queue::EventSink> = Arc::new(gen_queue::AppEventSink(app));
+    // 作用域在启动这一刻固化：收尾替换只写这份档/组，运行中切档/切组不影响本批。
+    let auto_scope = if auto_replace.unwrap_or(false) {
+        let (img_dir, snap) = {
+            let pm = state.pm.lock().unwrap();
+            let img_dir = pm.cur_group.clone().ok_or_else(|| {
+                image_ai::ImageGenError::not_configured("请先关联头像包（当前没有选中组），再使用全自动生成")
+            })?;
+            let snap = crate::paths::group_xml_path(&pm.user_cfg_path(), &pm.cur_prf, &img_dir);
+            (img_dir, snap)
+        };
+        // 快照缺失不再拦启动：生成与写表是两件事，不该让「还没做过替换」的用户连图都生成不了。
+        // 这里只提前留痕，让人在开跑前就从日志知道这批不会写表；收尾时
+        // apply_auto_replace_mappings 按「未写入」计数并说明原因，图片仍在 _generated/ 与画廊里。
+        if !snap.is_file() {
+            log::warn!(
+                target: "image_ai",
+                "本档在当前头像包还没有存档快照（{}），本批收尾的自动替换无法写入 config.xml；\
+                 图照常生成并保存进头像包的 _generated 目录，先执行一次替换后再生成的批次即可自动写入",
+                snap.display()
+            );
+        }
+        Some(AutoReplaceScope { img_dir, snap, save_backup: save_backup.unwrap_or(false) })
+    } else {
+        None
+    };
+    let sink: Arc<dyn gen_queue::EventSink> = Arc::new(gen_queue::AppEventSink(app.clone()));
     let queue = Arc::clone(&state.queue);
     let data_dir = state.data_dir.clone();
     let executor: Arc<dyn gen_queue::GenExecutor> = Arc::new(gen_queue::RealExecutor);
     // 真实睡眠：重试退避经 spawn_blocking 睡（不阻塞异步运行时）。
     let sleeper: Arc<dyn gen_queue::Sleeper> = Arc::new(gen_queue::RealSleeper);
+    let auto_ctx = auto_scope.map(|scope| (scope, batch_ids, batch_id));
+    let app_for_apply = app.clone();
     tauri::async_runtime::spawn(async move {
         let (finished, failed, total) =
             gen_queue::run_queue(
@@ -2522,6 +2997,30 @@ pub async fn start_queue(
             target: "image_ai",
             "批量生成队列结束：成功 {finished}，失败 {failed}，共 {total}"
         );
+        if let Some((scope, batch_ids, batch_id)) = auto_ctx {
+            // 收尾一次性应用：纯同步 I/O，放 spawn_blocking 不占异步运行时线程；
+            // 汇总独立事件推送（finished 已先行到达，前端先见生成结果、再见替换结果）。
+            // 开始事件先发：前端立刻禁用切档/保存（后端同时持有 running 写锁，双保险）。
+            let _ = app.emit(
+                GEN_QUEUE_AUTOREPLACE_START_EVENT,
+                AutoReplaceStartPayload { batch_id: batch_id.clone() },
+            );
+            let summary = tauri::async_runtime::spawn_blocking(move || {
+                let state = app_for_apply.state::<AppState>();
+                run_auto_replace_batch(&state, batch_ids, scope)
+            })
+            .await
+            .unwrap_or_else(|e| {
+                log::error!(target: "image_ai", "全自动收尾替换线程异常退出：{e}");
+                AutoReplaceSummary { total: 0, applied: 0, missed: 0, failed: 0 }
+            });
+            // 结束事件无条件发：即使 0 条可写（全失败/被跳过），前端也要退出「正在写入」态。
+            // 带上 batchId：前端据此丢弃上一批迟到的事件，避免旧汇总挂到新批界面。
+            let _ = app.emit(
+                GEN_QUEUE_AUTOREPLACE_EVENT,
+                AutoReplaceEventPayload { batch_id, summary },
+            );
+        }
     });
     Ok(())
 }
@@ -2594,7 +3093,7 @@ mod tests {
         let (summary, data, _) =
             scan_rtf_core(rtf.to_str().unwrap(), Arc::clone(&nat), &logger, &mut |_, _| {}).unwrap();
         assert_eq!(summary.total, 2);
-        assert_eq!(summary.newgan, 2); // 两条 UID 均带 r- 前缀
+        assert_eq!(summary.newgen, 2); // 两条 UID 均带 r- 前缀
         assert!(!summary.detailed); // 基础名单无拓展信息
         assert_eq!(summary.format, "基础名单");
         assert_eq!(summary.language, "English");
@@ -2663,6 +3162,19 @@ mod tests {
         .join();
         assert!(joined.is_err());
         assert!(!flag.load(Ordering::SeqCst), "panic 后 running 未复位");
+    }
+
+    #[test]
+    fn running_guard_acquire_is_exclusive_and_releases_on_drop() {
+        // 统一写锁：占用期间第二个 acquire 必须失败（自动替换/单人保存/切档据此拒绝），
+        // Drop 后必须可再次占用（否则一次异常会让全应用永久无法写档）。
+        let flag = Arc::new(AtomicBool::new(false));
+        let first = RunningGuard::acquire(&flag).expect("空闲时应能占用");
+        assert!(flag.load(Ordering::SeqCst));
+        assert!(RunningGuard::acquire(&flag).is_none(), "已占用时不得再次成功");
+        drop(first);
+        assert!(!flag.load(Ordering::SeqCst), "Drop 后应复位");
+        assert!(RunningGuard::acquire(&flag).is_some(), "复位后应能重新占用");
     }
 
     #[test]
@@ -2944,6 +3456,440 @@ mod tests {
         );
     }
 
+    // ---- start_queue 的批次圈定：Queued ∩ 选中集，且保持队列顺序 ---------------------------------------------
+
+    #[test]
+    fn start_queue_selects_only_queued_entries_from_requested_ids() {
+        let mk = |id: &str, status: QueueStatus| QueueEntry {
+            id: id.into(),
+            status,
+            ..queue_entry("r-1", "甲")
+        };
+        let entries = vec![
+            mk("q1", QueueStatus::Queued),
+            mk("q2", QueueStatus::Success),
+            mk("q3", QueueStatus::Queued),
+            mk("q4", QueueStatus::Failed),
+            mk("q5", QueueStatus::Queued),
+        ];
+        let ids_of = |v: Vec<&QueueEntry>| v.into_iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+        let pick = |ids: Option<&[String]>| ids_of(selected_queued_entries(&entries, ids));
+
+        assert_eq!(pick(None), vec!["q1", "q3", "q5"], "未指定 ids = 全部排队条目");
+        let selected: Vec<String> = ["q5", "q1", "q2"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(
+            pick(Some(&selected)),
+            vec!["q1", "q5"],
+            "只取 Queued ∩ 选中集，且按队列顺序而非入参顺序"
+        );
+        let only_success: Vec<String> = vec!["q2".into()];
+        assert!(pick(Some(&only_success)).is_empty(), "成功条目不参与新批次");
+        let missing: Vec<String> = vec!["nope".into()];
+        assert!(pick(Some(&missing)).is_empty());
+    }
+
+    // ---- 「全自动」批次的收尾自动替换（State 不可构造，测显式入参的内核心） -----------------------------------
+
+    #[test]
+    fn auto_replace_batch_inner_applies_batch_in_one_write() {
+        // 场景：本批圈定 q1/q2/q3/q4——q1/q2 成功有图、q3 成功但临时图缺失、q4 失败；
+        // q9 是上一轮遗留的成功条目（不在本批 ids，绝不重写）。备份开关开。
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        let img = dir.path().join("pack");
+        std::fs::create_dir_all(&img).unwrap();
+        std::fs::create_dir_all(image_ai::tmp_dir(&data_dir)).unwrap();
+        // 初始 config.xml（两条既有映射）+ 本档快照（初始 live 的拷贝）。
+        // UID 用真实形态（r- + ≥4 位数字）：RECORD_RE 按此口径解析，1 位数字解析不到。
+        xml_parser::write_xml(
+            &[
+                MappingEntry { uid: "r-2000472001".into(), ethnicity: "Old".into(), image: "old1".into() },
+                MappingEntry { uid: "r-2000472002".into(), ethnicity: "Old".into(), image: "old2".into() },
+            ],
+            &img,
+            false,
+        )
+        .unwrap();
+        let snap = dir.path().join("snap.xml");
+        std::fs::copy(img.join("config.xml"), &snap).unwrap();
+        let before = std::fs::read_to_string(img.join("config.xml")).unwrap();
+        // 临时图：img1/img2 在，img3 缺失（→ 落盘失败）。
+        for id in ["img1", "img2"] {
+            std::fs::write(image_ai::tmp_dir(&data_dir).join(format!("{id}.png")), b"png").unwrap();
+        }
+        let mk = |id: &str, uid: &str, status: QueueStatus, image_ids: &[&str]| QueueEntry {
+            id: id.into(),
+            status,
+            images: image_ids
+                .iter()
+                .map(|i| image_ai::GenImage { id: (*i).into(), path: String::new(), bytes: 1 })
+                .collect(),
+            ..queue_entry(uid, uid)
+        };
+        let mut q = QueueState::default();
+        q.entries = vec![
+            mk("q1", "r-2000472001", QueueStatus::Success, &["img1"]),
+            mk("q2", "r-2000472002", QueueStatus::Success, &["img2"]),
+            mk("q3", "r-2000472003", QueueStatus::Success, &["img3"]),
+            mk("q4", "r-2000472004", QueueStatus::Failed, &[]),
+            mk("q9", "r-2000472009", QueueStatus::Success, &["img9"]), // 上一轮遗留：不在本批 ids
+        ];
+        let queue = Mutex::new(q);
+        let scope = AutoReplaceScope {
+            img_dir: img.to_string_lossy().to_string(),
+            snap: snap.clone(),
+            save_backup: true,
+        };
+        let mapping_cache: Mutex<Vec<MappingEntry>> = Mutex::new(Vec::new());
+        let snapshot_cache: Mutex<Option<SnapshotCache>> = Mutex::new(Some(SnapshotCache {
+            xml_path: snap.to_string_lossy().to_string(),
+            entries: Vec::new(),
+        }));
+        let (logger, _rx) = ChannelLogger::channel();
+        let summary = auto_replace_batch_inner(
+            &queue,
+            &["q1".to_string(), "q2".to_string(), "q3".to_string(), "q4".to_string()],
+            &scope,
+            &data_dir,
+            "{uid}_{index}",
+            &|_| "PoolX".to_string(),
+            &mapping_cache,
+            &snapshot_cache,
+            &logger,
+        );
+        // 汇总：参与 3 条（q4 失败不参与），写入 2，落盘失败 1（img3 缺失）。
+        assert_eq!(summary, AutoReplaceSummary { total: 3, applied: 2, missed: 0, failed: 1 });
+        // 图按池落进 _generated/；上一轮遗留条目（q9）绝不落盘。
+        assert!(img.join("_generated/PoolX/r-2000472001_1.png").is_file());
+        assert!(img.join("_generated/PoolX/r-2000472002_1.png").is_file());
+        assert!(!img.join("_generated/PoolX/r-2000472009_1.png").exists());
+        // config.xml：两行被改写为新落点（from 带扩展名前的 stem，见 parse_image_path_in_pack）。
+        let parsed = xml_parser::parse_xml(&img.join("config.xml")).unwrap();
+        assert_eq!(parsed["r-2000472001"].ethnicity, "_generated/PoolX");
+        assert_eq!(parsed["r-2000472001"].image, "r-2000472001_1");
+        assert_eq!(parsed["r-2000472002"].image, "r-2000472002_1");
+        // 恰一份备份 = 批次前状态（对照逐张链 N 份轮转互相挤掉批次前状态）。
+        let backups: Vec<_> = std::fs::read_dir(&img)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("config_backup_"))
+            .collect();
+        assert_eq!(backups.len(), 1, "批量改写只该打一份备份");
+        assert_eq!(std::fs::read_to_string(backups[0].path()).unwrap(), before);
+        // 快照与 live 一致（收尾同步一轮）；两份缓存就位。
+        assert_eq!(
+            std::fs::read_to_string(&snap).unwrap(),
+            std::fs::read_to_string(img.join("config.xml")).unwrap()
+        );
+        assert_eq!(mapping_cache.lock().unwrap().len(), 2);
+        let sc = snapshot_cache.lock().unwrap();
+        let sc = sc.as_ref().unwrap();
+        assert_eq!(
+            sc.entries.iter().find(|e| e.uid == "r-2000472001").unwrap().image,
+            "r-2000472001_1"
+        );
+    }
+
+    #[test]
+    fn auto_replace_batch_inner_skips_when_nothing_succeeded() {
+        // 本批全部失败/取消：不碰任何文件（无图可落、无表可写），汇总全零。
+        let dir = tempfile::tempdir().unwrap();
+        let img = dir.path().join("pack");
+        std::fs::create_dir_all(&img).unwrap();
+        let scope = AutoReplaceScope {
+            img_dir: img.to_string_lossy().to_string(),
+            snap: dir.path().join("snap.xml"),
+            save_backup: true,
+        };
+        let mut q = QueueState::default();
+        q.entries = vec![mk_failed("q1")];
+        let queue = Mutex::new(q);
+        let mapping_cache: Mutex<Vec<MappingEntry>> = Mutex::new(Vec::new());
+        let snapshot_cache: Mutex<Option<SnapshotCache>> = Mutex::new(None);
+        let (logger, _rx) = ChannelLogger::channel();
+        let summary = auto_replace_batch_inner(
+            &queue,
+            &["q1".to_string()],
+            &scope,
+            dir.path(),
+            "{uid}_{index}",
+            &|_| String::new(),
+            &mapping_cache,
+            &snapshot_cache,
+            &logger,
+        );
+        assert_eq!(summary, AutoReplaceSummary { total: 0, applied: 0, missed: 0, failed: 0 });
+        assert!(!img.join("config.xml").exists(), "没有成功条目就不该碰 config.xml");
+
+        fn mk_failed(id: &str) -> QueueEntry {
+            QueueEntry { id: id.into(), status: QueueStatus::Failed, ..queue_entry("r-1", "甲") }
+        }
+    }
+
+    #[test]
+    fn auto_replace_batch_inner_aborts_when_snapshot_missing() {
+        // H2 回归：本档在包内没有快照时，live config.xml 可能属于别的档。
+        // 必须整批中止写表/写快照（图片可落盘并按「未写入」计数），
+        // 绝不能把别档 live 固化成当前档的快照（串档）。
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        let img = dir.path().join("pack");
+        std::fs::create_dir_all(&img).unwrap();
+        std::fs::create_dir_all(image_ai::tmp_dir(&data_dir)).unwrap();
+        // live 是"别档内容"的替身：有映射、但本档没有对应快照。
+        xml_parser::write_xml(
+            &[MappingEntry {
+                uid: "r-2000472001".into(),
+                ethnicity: "Old".into(),
+                image: "old1".into(),
+            }],
+            &img,
+            false,
+        )
+        .unwrap();
+        let before = std::fs::read_to_string(img.join("config.xml")).unwrap();
+        std::fs::write(image_ai::tmp_dir(&data_dir).join("img1.png"), b"png").unwrap();
+        let mut q = QueueState::default();
+        q.entries = vec![QueueEntry {
+            id: "q1".into(),
+            status: QueueStatus::Success,
+            images: vec![image_ai::GenImage { id: "img1".into(), path: String::new(), bytes: 1 }],
+            ..queue_entry("r-2000472001", "甲")
+        }];
+        let queue = Mutex::new(q);
+        let missing_snap = dir.path().join("no-such-snap.xml");
+        let scope = AutoReplaceScope {
+            img_dir: img.to_string_lossy().to_string(),
+            snap: missing_snap.clone(),
+            save_backup: true,
+        };
+        let mapping_cache: Mutex<Vec<MappingEntry>> = Mutex::new(Vec::new());
+        let snapshot_cache: Mutex<Option<SnapshotCache>> = Mutex::new(None);
+        let (logger, _rx) = ChannelLogger::channel();
+        let summary = auto_replace_batch_inner(
+            &queue,
+            &["q1".to_string()],
+            &scope,
+            &data_dir,
+            "{uid}_{index}",
+            &|_| "PoolX".to_string(),
+            &mapping_cache,
+            &snapshot_cache,
+            &logger,
+        );
+        assert_eq!(summary, AutoReplaceSummary { total: 1, applied: 0, missed: 1, failed: 0 });
+        assert_eq!(
+            std::fs::read_to_string(img.join("config.xml")).unwrap(),
+            before,
+            "快照缺失时 live 必须原样保留"
+        );
+        assert!(!missing_snap.exists(), "不得用别档 live 创建本档快照");
+        assert!(mapping_cache.lock().unwrap().is_empty(), "未写表不得更新映射缓存");
+        assert!(
+            !std::fs::read_dir(&img)
+                .unwrap()
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with("config_backup_")),
+            "中止时不该产生 config 备份"
+        );
+        // 图片已落盘进 _generated（画廊可继续用），只是映射没写。
+        assert!(img.join("_generated/PoolX/r-2000472001_1.png").is_file());
+    }
+
+    #[test]
+    fn apply_auto_replace_mappings_skips_snapshot_when_nothing_hit() {
+        // M6 回归：replace_many_lines 成功但一行未命中（这里用缺结束标签让缺失 UID 无法追加）时，
+        // 不得再 overwrite_snapshot：否则会把刚归位的 live 原样写回、白轮转一份快照备份。
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("pack");
+        std::fs::create_dir_all(&pack).unwrap();
+        // 没有 </list> / </records> 结束标签：缺失 UID 追加失败，results 全 false、changed=false。
+        std::fs::write(pack.join("config.xml"), "<records>\n").unwrap();
+        let snap = dir.path().join("snap.xml");
+        std::fs::copy(pack.join("config.xml"), &snap).unwrap();
+        let snap_before = std::fs::read_to_string(&snap).unwrap();
+        let mappings = vec![(
+            "r-2000472001".to_string(),
+            "PoolX".to_string(),
+            "img1".to_string(),
+        )];
+        let mapping_cache: Mutex<Vec<MappingEntry>> = Mutex::new(Vec::new());
+        let snapshot_cache: Mutex<Option<SnapshotCache>> = Mutex::new(None);
+        let (logger, _rx) = ChannelLogger::channel();
+        let results = apply_auto_replace_mappings(
+            &pack,
+            &snap,
+            &mappings,
+            false,
+            &mapping_cache,
+            &snapshot_cache,
+            &logger,
+        )
+        .unwrap();
+        assert_eq!(results, vec![false], "一行未命中");
+        assert_eq!(
+            std::fs::read_to_string(&snap).unwrap(),
+            snap_before,
+            "零命中不得改动快照"
+        );
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            2,
+            "零命中不得产生快照备份（目录里应只有 pack 与 snap.xml）"
+        );
+        assert!(mapping_cache.lock().unwrap().is_empty(), "零命中不得更新映射缓存");
+    }
+
+    #[test]
+    fn apply_auto_replace_mappings_backs_up_live_before_restoring() {
+        // live 与快照不一致（替身：用户在文本编辑器里给 live 多加了一条映射）且开了「写入前备份」。
+        // 归位会盖掉这条手工映射，所以备份必须落在归位**之前**：备份内容 = 被盖掉的 live。
+        // 归位之后那份与快照一字不差，备它没有意义；批量改行因此不再重复备份（恰好一份）。
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("pack");
+        std::fs::create_dir_all(&pack).unwrap();
+        let snap = dir.path().join("snap.xml");
+        let in_snap = MappingEntry { uid: "r-2000472001".into(), ethnicity: "Old".into(), image: "old1".into() };
+        xml_parser::write_xml(&[in_snap.clone()], &pack, false).unwrap();
+        std::fs::copy(pack.join("config.xml"), &snap).unwrap();
+        let manual = MappingEntry { uid: "r-2000472999".into(), ethnicity: "Manual".into(), image: "byhand".into() };
+        xml_parser::write_xml(&[in_snap.clone(), manual.clone()], &pack, false).unwrap();
+        let live_before = std::fs::read_to_string(pack.join("config.xml")).unwrap();
+        let mappings = vec![("r-2000472001".to_string(), "PoolX".to_string(), "img1".to_string())];
+        let mapping_cache: Mutex<Vec<MappingEntry>> = Mutex::new(Vec::new());
+        let snapshot_cache: Mutex<Option<SnapshotCache>> = Mutex::new(None);
+        let (logger, log_rx) = ChannelLogger::channel();
+        let results = apply_auto_replace_mappings(
+            &pack,
+            &snap,
+            &mappings,
+            true,
+            &mapping_cache,
+            &snapshot_cache,
+            &logger,
+        )
+        .unwrap();
+        assert_eq!(results, vec![true]);
+        let backups: Vec<_> = std::fs::read_dir(&pack)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("config_backup_"))
+            .collect();
+        assert_eq!(backups.len(), 1, "归位前的那份备份就是唯一的一份，批量改行不重复备份");
+        assert_eq!(
+            std::fs::read_to_string(backups[0].path()).unwrap(),
+            live_before,
+            "备份内容必须是被归位盖掉的 live（含手工映射），而不是归位后的快照副本"
+        );
+        // live = 快照 + 本批映射；手工那条按「先归位」被盖掉，只存在于备份里。
+        let live = xml_parser::parse_xml(&pack.join("config.xml")).unwrap();
+        assert_eq!(live["r-2000472001"].image, "img1");
+        assert!(!live.contains_key("r-2000472999"));
+        // 快照随 live 同步。
+        let synced = xml_parser::parse_xml(&snap).unwrap();
+        assert_eq!(synced["r-2000472001"].image, "img1");
+        // 不一致这件事必须留痕（WARN），不能静默盖掉。
+        let logs: Vec<crate::logger::LogLine> = log_rx.try_iter().collect();
+        assert!(
+            logs.iter().any(|l| l.level == "WARNING" && l.message.contains("不一致")),
+            "live 与快照不一致应记 WARN：{logs:?}"
+        );
+    }
+
+    #[test]
+    fn apply_auto_replace_mappings_makes_no_backup_when_switch_off_and_live_aligned() {
+        // 常态：live 与快照一致、备份开关关——不得凭空产生任何备份文件。
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("pack");
+        std::fs::create_dir_all(&pack).unwrap();
+        let snap = dir.path().join("snap.xml");
+        xml_parser::write_xml(
+            &[MappingEntry { uid: "r-2000472001".into(), ethnicity: "Old".into(), image: "old1".into() }],
+            &pack,
+            false,
+        )
+        .unwrap();
+        std::fs::copy(pack.join("config.xml"), &snap).unwrap();
+        let mappings = vec![("r-2000472001".to_string(), "PoolX".to_string(), "img1".to_string())];
+        let mapping_cache: Mutex<Vec<MappingEntry>> = Mutex::new(Vec::new());
+        let snapshot_cache: Mutex<Option<SnapshotCache>> = Mutex::new(None);
+        let (logger, _rx) = ChannelLogger::channel();
+        let results = apply_auto_replace_mappings(
+            &pack, &snap, &mappings, false, &mapping_cache, &snapshot_cache, &logger,
+        )
+        .unwrap();
+        assert_eq!(results, vec![true]);
+        assert_eq!(
+            xml_parser::parse_xml(&pack.join("config.xml")).unwrap()["r-2000472001"].image,
+            "img1"
+        );
+        assert!(
+            !std::fs::read_dir(&pack).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("backup")),
+            "备份开关关闭时不得产生备份文件"
+        );
+    }
+
+    #[test]
+    fn successful_batch_images_counts_only_this_batch() {
+        // 汇总口径的唯一来源：本批圈定里「成功且有图」的条目；失败、取消、不在本批的都不算。
+        let mk = |id: &str, uid: &str, status: QueueStatus, image_ids: &[&str]| QueueEntry {
+            id: id.into(),
+            status,
+            images: image_ids
+                .iter()
+                .map(|i| image_ai::GenImage { id: (*i).into(), path: String::new(), bytes: 1 })
+                .collect(),
+            ..queue_entry(uid, uid)
+        };
+        let mut q = QueueState::default();
+        q.entries = vec![
+            mk("q1", "r-2000472001", QueueStatus::Success, &["img1", "img1b"]),
+            mk("q2", "r-2000472002", QueueStatus::Failed, &[]),
+            mk("q3", "r-2000472003", QueueStatus::Success, &[]), // 成功但没图
+            mk("q9", "r-2000472009", QueueStatus::Success, &["img9"]), // 上一轮遗留
+        ];
+        let queue = Mutex::new(q);
+        let batch: Vec<String> = ["q1", "q2", "q3"].iter().map(|s| s.to_string()).collect();
+        let (logger, _rx) = ChannelLogger::channel();
+        assert_eq!(
+            successful_batch_images(&queue, &batch, &logger),
+            vec![("r-2000472001".to_string(), "img1".to_string())],
+            "只算本批成功出图的；一人取第一张"
+        );
+    }
+
+    #[test]
+    fn successful_batch_images_folds_duplicate_uid_into_one() {
+        // 同一球员在本批入队两次：只留一条（按最后一次的出图），否则先落的那张图没有映射指向它。
+        let mk = |id: &str, uid: &str, image_id: &str| QueueEntry {
+            id: id.into(),
+            status: QueueStatus::Success,
+            images: vec![image_ai::GenImage { id: image_id.into(), path: String::new(), bytes: 1 }],
+            ..queue_entry(uid, uid)
+        };
+        let mut q = QueueState::default();
+        q.entries = vec![
+            mk("q1", "r-2000472001", "img1"),
+            mk("q2", "r-2000472002", "img2"),
+            mk("q3", "r-2000472001", "img1b"), // 同一 UID 的第二次出图
+        ];
+        let queue = Mutex::new(q);
+        let batch: Vec<String> = ["q1", "q2", "q3"].iter().map(|s| s.to_string()).collect();
+        let (logger, log_rx) = ChannelLogger::channel();
+        assert_eq!(
+            successful_batch_images(&queue, &batch, &logger),
+            vec![
+                ("r-2000472001".to_string(), "img1b".to_string()), // 位置留在首次出现处，出图取最后一次
+                ("r-2000472002".to_string(), "img2".to_string()),
+            ]
+        );
+        let logs: Vec<crate::logger::LogLine> = log_rx.try_iter().collect();
+        assert!(
+            logs.iter().any(|l| l.level == "WARNING" && l.message.contains("重复")),
+            "去重必须留痕：{logs:?}"
+        );
+    }
+
     // ---- 替换的缓存唯一数据源契约（State/AppHandle 不可在单测构造，锁可测内核心） ------------------------------
 
     /// 造一个标准二头像包夹具（5 个种族目录 × 2 图），替换类用例复用。
@@ -2985,8 +3931,8 @@ mod tests {
         let meta = fallback_roster_meta(&roster);
         assert_eq!(meta.total, roster.len());
         assert_eq!(
-            meta.newgan,
-            roster.iter().filter(|r| r.uid.starts_with(crate::rtf_scanner::NEWGAN_UID_PREFIX)).count()
+            meta.newgen,
+            roster.iter().filter(|r| r.uid.starts_with(crate::rtf_scanner::NEWGEN_UID_PREFIX)).count()
         );
         assert_eq!(meta.detailed, roster.iter().any(|r| r.detailed.is_some()));
         assert_eq!(meta.format, "FM 存档名单");
@@ -3101,7 +4047,7 @@ mod tests {
         let summary = result.roster.as_ref().unwrap();
         assert_eq!(summary.total, 3);
         assert_eq!(summary.total, cache.lock().unwrap().len(), "emit 载荷口径与缓存条数一致");
-        assert_eq!(summary.newgan, 2, "随机人计数按全量缓存");
+        assert_eq!(summary.newgen, 2, "随机人计数按全量缓存");
     }
 
     #[test]

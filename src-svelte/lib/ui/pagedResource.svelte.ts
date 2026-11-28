@@ -2,8 +2,10 @@
  * 本地分页骨架（名单预览 / 快照预览共用）：后端给出全量（换代时取一次，全量或流式分批皆可），
  * 分页/筛选/排序全在前端内存完成——翻页/搜索/排序/行数变化都不产生任何后端往返。
  *
- * 【分工】组件持有搜索词（paged.search，输入框直接绑定）与筛选/排序状态，
- * 经 opts.select 作用到全量上；本骨架负责：换代取全量、页码、切片（view）、错误兜底。
+ * 【分工】组件持有搜索草稿（paged.searchDraft，输入框直接绑定）与筛选/排序状态；
+ * 草稿经 commitSearch 提交为 paged.search（防抖 / 回车 / 清空 / 失焦），opts.select 读的是**已生效**的
+ * 这个词——大名单上每次按键都整表过滤会卡，输入与重算必须解耦。本骨架负责：换代取全量、页码、
+ * 切片（view）、错误兜底。
  *
  * 【每页行数 = 布局自适应，无行数常量】传入 opts.pane（恒渲染的 .table-pane）即开启：
  * 面板装得下几行，每页就是几行。行数 = floor(.table-scroll.clientHeight / --table-row-h) − 1
@@ -11,6 +13,11 @@
  * 横滚条占不占位都已自动扣好，JS 不做固定减法；ResizeObserver 只随高度变化重算——本地切片零成本。
  *
  * 【换代】resetKey 变化 → 复位 + 重取全量；令牌防乱序：晚到的旧响应不得覆盖新结果。
+ *
+ * 【为什么全量不进 $state】名单可达二十万行：放进响应式数组后，push、切片、整表过滤都会
+ * 逐个建下标信号并惰性代理化对象，多批叠加足以把主线程按死。
+ * 这里用普通数组持有数据本体，另用 version 这个 $state 作为唯一响应式信号：读 result 的 getter
+ * 即订阅 version，派生（filtered/view）随批次落地重算，而数据本身零代理开销。
  */
 export interface PagedResourceOptions<T> {
   /** 取全量（换代且门控放行时调用一次）。与 fetchStream 至少给一个；快照预览走这条全量通道。 */
@@ -31,15 +38,41 @@ export interface PagedResourceOptions<T> {
   select?: (items: T[]) => T[];
   /** 表格面板（恒渲染）。提供即开启「每页行数随面板高度自适应」。 */
   pane?: () => HTMLElement | undefined;
+  /** 数据落地后的回调（null = 已交付内容作废，累计派生量应清零）。
+   *  给「按批累计」类派生量用（如名单里球员/职员是否都在场）：组件不必在每个分块到达时
+   *  对十几万行的全量结果反复整表扫描。
+   *  两条通道都会调用，回调方不必区分取数方式：
+   *  - 流式：每批到达调一次；
+   *  - 全量：整份落地时调一次（把整份当一批）；
+   *  - 取数失败：先调 null 作废已交付内容，onError 给了兜底数据时再把它当一批调一次。 */
+  onBatchData?: (batch: T[] | null) => void;
 }
+
+/** 搜索防抖间隔：输入停顿这么久才把草稿提交为生效搜索词。
+ *  250ms 是「跟手」与「不白算」的折中：更短在快速输入时几乎等于每键都算，更长会让人觉得没反应；
+ *  回车 / 清空 / 失焦另有 immediate 通道，不必等这一档。 */
+const SEARCH_DEBOUNCE_MS = 250;
 
 export class PagedResource<T> {
   /** 当前页码（0 起）——模板可 bind:page={paged.page}。 */
   page = $state(0);
-  /** 搜索词——模板可 bind:value={paged.search}；筛选语义由 opts.select 解释。 */
+  /** **已生效**的搜索词——opts.select 读它；由 commitSearch 从 searchDraft 提交后才会变。 */
   search = $state('');
-  /** 全量结果；null = 尚无数据或取数失败。 */
-  result = $state<T[] | null>(null);
+  /** 搜索框草稿——模板 bind:value 绑这个。输入只改它，不立刻重算：
+   *  大名单（十几万行）每按键都整表过滤会明显卡顿，停顿 SEARCH_DEBOUNCE_MS 后才提交。 */
+  searchDraft = $state('');
+  /**
+   * 全量结果；null = 尚无数据或取数失败。
+   * 【普通数组，不是 $state】十几万行若放进响应式数组，每次 push 都要建索引信号，读取时还会
+   * 逐个惰性代理化对象，整份追加 + 反复整表扫描足以卡死主线程。
+   * 这里用私有普通数组承载，靠 version 自增通知派生重算——读取本 getter 即订阅 version。
+   */
+  get result(): T[] | null {
+    void this.version; // 订阅：派生/模板读 result 时会随版本号重算
+    return this.#raw;
+  }
+  /** 数据版本号：每批落地/清空时自增（全量结果的唯一响应式信号）。 */
+  version = $state(0);
   /**
    * 每页行数：由面板高度实测写入（#measure），**没有设计常量**。
    * 初值 0 = 未测量；实测发生在挂载 effect（同步），早于异步取数返回，用户看不到中间态。
@@ -47,7 +80,10 @@ export class PagedResource<T> {
   pageSize = $state(0);
 
   readonly #opts: PagedResourceOptions<T>;
+  #raw: T[] | null = null; // 全量数据本体（普通数组，不建代理/信号；响应性由 version 表达）
+  #version = 0; // 纯数字计数器（非响应式）：避免在 effect 里对 $state 做「先读后写」形成自依赖
   #token = 0; // 令牌：换代后，在途旧响应不得写回
+  #searchTimer: ReturnType<typeof setTimeout> | null = null; // 搜索防抖定时器
 
   constructor(opts: PagedResourceOptions<T>, wiring?: { manual?: boolean }) {
     this.#opts = opts;
@@ -97,6 +133,8 @@ export class PagedResource<T> {
       this.#applyReset();
       void this.#load();
     });
+    // 卸载清理：组件销毁时清掉挂起的搜索防抖，避免定时器在实例消失后再写一次状态
+    $effect(() => () => this.#clearSearchTimer());
   }
 
   /**
@@ -138,12 +176,71 @@ export class PagedResource<T> {
     void this.#load();
   }
 
+  /**
+   * 提交搜索草稿。普通输入按 SEARCH_DEBOUNCE_MS 防抖；清空、回车、失焦传 `immediate=true` 立即生效。
+   *  - 词没变（例如只补了个空格）时既不重算、也不把页码拨回第 1 页；
+   *  - 每次提交都会清掉挂起的上一档，避免旧词稍后把新词覆盖掉。
+   */
+  commitSearch(immediate = false): void {
+    this.#clearSearchTimer();
+    if (immediate || this.searchDraft.trim() === '') {
+      this.#applySearch();
+      return;
+    }
+    this.#searchTimer = setTimeout(() => {
+      this.#searchTimer = null;
+      this.#applySearch();
+    }, SEARCH_DEBOUNCE_MS);
+  }
+
+  #applySearch(): void {
+    const next = this.searchDraft.trim();
+    if (next === this.search) return;
+    this.search = next;
+    this.page = 0; // 换了搜索词：从第 1 页看起
+  }
+
+  #clearSearchTimer(): void {
+    if (this.#searchTimer === null) return;
+    clearTimeout(this.#searchTimer);
+    this.#searchTimer = null;
+  }
+
   #applyReset(): void {
+    this.#clearSearchTimer(); // 挂起的旧词不得在换代后把草稿写回来
     this.page = 0;
     this.search = '';
-    this.result = null;
+    this.searchDraft = '';
+    this.#setRaw(null);
     this.#token++;
     this.#opts.onReset?.();
+  }
+
+  /** 替换全量数据并推进版本号（唯一写入点，避免漏掉响应性通知）。 */
+  #setRaw(next: T[] | null): void {
+    this.#raw = next;
+    this.#bumpVersion();
+  }
+
+  /** 推进版本号：先自增普通计数器，再纯写入 $state。
+   *  不能写成 `this.version++`——那会先读后写，在 effect 中调用时 effect 会依赖自己刚写的状态，
+   *  触发无限重跑（启动即卡死的根因）。 */
+  #bumpVersion(): void {
+    this.version = ++this.#version;
+  }
+
+  /** 取数有了确定结果（整份落地 / 失败兜底）：写入全量并通知回调。
+   *  失败时多调一次 null：此前流式交付过的批次已被整份替换，累计派生量不能继续按它们算。 */
+  #settle(next: T[] | null, failed: boolean): void {
+    this.#setRaw(next);
+    if (failed) this.#opts.onBatchData?.(null);
+    if (next !== null) this.#opts.onBatchData?.(next);
+  }
+
+  /** 失败收尾：只在本次取数仍有效时落状态（过期的失败不落）。 */
+  #fail(e: unknown, mine: number): void {
+    if (mine !== this.#token) return;
+    this.#settle(this.#opts.onError ? this.#opts.onError(e) : null, true);
   }
 
   async #load(): Promise<void> {
@@ -152,25 +249,30 @@ export class PagedResource<T> {
     const stream = this.#opts.fetchStream;
     if (stream) {
       // 流式：先置空全量，此后每批到达即追加——首屏随首批就绪，不必等整份读完
-      this.result = [];
+      this.#setRaw([]);
       try {
         await stream(
           (batch) => {
             if (mine !== this.#token) return; // 期间换代：旧流后续批次不得写回
             if (batch === null) {
-              this.result = [];
+              this.#setRaw([]);
+              this.#opts.onBatchData?.(null); // 已交付批次的累计派生量一并作废
               return;
             }
-            if (this.result === null) this.result = [];
-            const cur = this.result;
-            // 逐项追加：spread 大数组会撞引擎实参上限，逐项 push 也把写代理的长任务切得更碎
-            for (const x of batch) cur.push(x);
+            // 【整批替换，不原地 push】filtered 的零拷贝快路会把结果数组原样交回；
+            // 原地追加会让派生值引用不变，Svelte 判定「没变化」，下游 view 永远不重算。
+            // 【首批 slice()】不直接持有数据源交来的数组：那是调用方的对象，若它复用自己的缓冲
+            // 继续写下一批，界面里的数据会跟着悄悄变。slice 只是一次指针拷贝。
+            // 【concat 的代价】每批 O(n)，累计 O(n²/批大小)：8192 分批、20 万行约百万级指针拷贝，
+            // 可接受；若把 PLAYERS_CHUNK_LIMIT 调到很小，这里会明显变慢，届时改分块数组 + 视图层拼接。
+            this.#raw = this.#raw === null || this.#raw.length === 0 ? batch.slice() : this.#raw.concat(batch);
+            this.#bumpVersion(); // 每批只通知一次（不是每行）
+            this.#opts.onBatchData?.(batch);
           },
           () => mine !== this.#token, // 换代即告知数据源停止后续拉取
         );
       } catch (e) {
-        if (mine !== this.#token) return; // 过期失败不落状态
-        this.result = this.#opts.onError ? this.#opts.onError(e) : null;
+        this.#fail(e, mine);
       }
       return;
     }
@@ -180,12 +282,11 @@ export class PagedResource<T> {
     try {
       got = await fetch();
     } catch (e) {
-      if (mine !== this.#token) return; // 过期失败不落状态
-      this.result = this.#opts.onError ? this.#opts.onError(e) : null;
+      this.#fail(e, mine);
       return;
     }
     if (mine !== this.#token) return; // 期间又换代：整份作废
-    this.result = got;
+    this.#settle(got, false);
   }
 }
 

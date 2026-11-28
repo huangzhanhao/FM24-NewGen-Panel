@@ -17,7 +17,7 @@
   // saveBackup 存在 appStore：单人替换页读同一个开关，两条写档路径同口径
   let mode = $state<"Preserve" | "Overwrite" | "Generate">("Preserve");
   let allowDuplicates = $state(true);
-  let filterNewgan = $state(true);
+  let filterNewgen = $state(true);
 
   // 名单读取来源已移到「存档资料」卡：替换只消费运行游戏读取 / 扫描.fm存档 / 扫描RTF 填好的缓存，
   // 本面板不再有来源开关，也不在发起时补扫。
@@ -72,7 +72,7 @@
       // 调后端启动替换（异步后台线程），随后刷新快照：replacing 变 true → 全局禁用
       await api.startReplace({
         mode,
-        filterNewgan,
+        filterNewgen,
         allowDuplicates,
         saveBackup: appStore.saveBackup,
         allowBlank,
@@ -125,8 +125,8 @@
         <span class="track"></span>{t.replace.optAllowDuplicates}
       </label>
       <label class="switch">
-        <input type="checkbox" bind:checked={filterNewgan} disabled={busy} />
-        <span class="track"></span>{t.replace.optFilterNewgan}
+        <input type="checkbox" bind:checked={filterNewgen} disabled={busy} />
+        <span class="track"></span>{t.replace.optFilterNewgen}
       </label>
       <label class="switch">
         <input

@@ -104,6 +104,57 @@ describe('createPagedResource（本地分页骨架）', () => {
     expect(res.view.total).toBe(1);
   });
 
+  it('搜索草稿防抖：停顿 250ms 才生效，回车/清空立即生效，换代清空草稿', async () => {
+    vi.useFakeTimers();
+    try {
+      const { res } = setup();
+      await res.reset();
+      res.pageSize = 4;
+      res.page = 2;
+
+      // 普通输入：只改草稿，生效词与页码都不动
+      res.searchDraft = 'ab';
+      res.commitSearch();
+      expect(res.search).toBe('');
+      expect(res.page).toBe(2);
+      vi.advanceTimersByTime(249);
+      expect(res.search).toBe('');
+      vi.advanceTimersByTime(1); // 满 250ms 才提交，并回第 1 页
+      expect(res.search).toBe('ab');
+      expect(res.page).toBe(0);
+
+      // 回车/失焦（immediate）：不等防抖
+      res.page = 2;
+      res.searchDraft = 'abc';
+      res.commitSearch(true);
+      expect(res.search).toBe('abc');
+      expect(res.page).toBe(0);
+
+      // 词没变（只补了空格）：不重算，也不把页码拨回第 1 页
+      res.page = 1;
+      res.searchDraft = ' abc ';
+      res.commitSearch(true);
+      expect(res.page).toBe(1);
+      expect(res.search).toBe('abc');
+
+      // 清空：立即生效，不等防抖
+      res.searchDraft = '   ';
+      res.commitSearch();
+      expect(res.search).toBe('');
+
+      // 换代：清掉草稿，挂起的防抖不得把旧词写回来
+      res.searchDraft = 'zz';
+      res.commitSearch();
+      await res.reset();
+      expect(res.searchDraft).toBe('');
+      expect(res.search).toBe('');
+      vi.advanceTimersByTime(1000);
+      expect(res.search).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('取数失败：onError 返回空全量（组件自行提示）', async () => {
     const { res } = setup(
       { onError: () => rowsOf() },
@@ -184,5 +235,103 @@ describe('createPagedResource（本地分页骨架）', () => {
     releaseOld();
     await Promise.resolve();
     expect(res3.result).toEqual(rowsOf('N1', 'N2'));
+  });
+
+  it('onBatchData：随每批交付回调，null 批次通知累计派生量作废', async () => {
+    const seen: (string[] | null)[] = [];
+    const fetchStream = vi.fn(async (onBatch: (b: Row[] | null) => void) => {
+      onBatch(rowsOf('a1', 'a2'));
+      onBatch(null); // 重新取数前的作废信号
+      onBatch(rowsOf('b1'));
+    });
+    const res = new PagedResource<Row>(
+      {
+        resetKey: () => 0,
+        fetchStream,
+        onBatchData: (b) => seen.push(b ? b.map((r) => r.uid) : null),
+      },
+      { manual: true },
+    );
+    await res.reset();
+    expect(seen).toEqual([['a1', 'a2'], null, ['b1']]);
+    expect(res.result).toEqual(rowsOf('b1'));
+  });
+
+  it('onBatchData：全量通道整份落地调一次；失败先作废、有兜底数据再交一次', async () => {
+    // 全量通道（fetch）：整份当一批交付，回调方不必区分取数方式
+    const seen: (string[] | null)[] = [];
+    const record = (b: Row[] | null) => seen.push(b ? b.map((r) => r.uid) : null);
+    const whole = new PagedResource<Row>(
+      { resetKey: () => 0, fetch: async () => rowsOf('a', 'b'), onBatchData: record },
+      { manual: true },
+    );
+    await whole.reset();
+    expect(seen).toEqual([['a', 'b']]);
+
+    // 失败且无兜底：只作废一次，不交付空批
+    const seenBare: (string[] | null)[] = [];
+    const bare = new PagedResource<Row>(
+      {
+        resetKey: () => 0,
+        fetch: async () => {
+          throw new Error('boom');
+        },
+        onBatchData: (b) => seenBare.push(b ? b.map((r) => r.uid) : null),
+      },
+      { manual: true },
+    );
+    await bare.reset();
+    expect(seenBare).toEqual([null]);
+
+    // 失败且有兜底：先作废此前的累计，再把兜底数据当一批交付
+    const seenFallback: (string[] | null)[] = [];
+    const fallback = new PagedResource<Row>(
+      {
+        resetKey: () => 0,
+        fetch: async () => {
+          throw new Error('boom');
+        },
+        onError: () => rowsOf('f'),
+        onBatchData: (b) => seenFallback.push(b ? b.map((r) => r.uid) : null),
+      },
+      { manual: true },
+    );
+    await fallback.reset();
+    expect(seenFallback).toEqual([null, ['f']]);
+
+    // 流式中途失败：已交付的批次随整份替换而作废，再交兜底数据
+    const seenStream: (string[] | null)[] = [];
+    const broken = new PagedResource<Row>(
+      {
+        resetKey: () => 0,
+        fetchStream: async (onBatch: (b: Row[] | null) => void) => {
+          onBatch(rowsOf('s1'));
+          throw new Error('boom');
+        },
+        onError: () => rowsOf('x'),
+        onBatchData: (b) => seenStream.push(b ? b.map((r) => r.uid) : null),
+      },
+      { manual: true },
+    );
+    await broken.reset();
+    expect(seenStream).toEqual([['s1'], null, ['x']]);
+  });
+
+  it('先读一次空 view 后，后续到达的批次仍能推进视图（派生失效追踪）', async () => {
+    let push!: (b: Row[] | null) => void;
+    const pending = new Promise<void>(() => {});
+    const fetchStream = vi.fn(async (onBatch: (b: Row[] | null) => void) => {
+      push = onBatch;
+      await pending;
+    });
+    const res = new PagedResource<Row>({ resetKey: () => 0, fetchStream }, { manual: true });
+    res.pageSize = 4;
+    void res.reset();
+    // 首屏渲染时先读一次：此时还没有任何批次
+    expect(res.view.total).toBe(0);
+    // 批次随后到达：视图必须失效重算（否则表格永远停在空态）
+    push(rowsOf('a', 'b'));
+    expect(res.view.total).toBe(2);
+    expect(res.view.items.map((r) => r.uid)).toEqual(['a', 'b']);
   });
 });

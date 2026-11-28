@@ -572,6 +572,12 @@ input.invalid:focus {
   font-size: var(--fs-sm);
   color: var(--danger);
 }
+/* 非阻断提示（如未知占位符）：与 .field-error 同排版，警告色表示「不拦操作」 */
+.field-warn {
+  margin: var(--sp-2) 0 2px;
+  font-size: var(--fs-sm);
+  color: var(--warn);
+}
 
 /* ============================================================
    模态对话框（规则编辑）
@@ -876,8 +882,8 @@ table.grid tbody tr:hover { background: var(--bg-raised); }
    不预设排数；分页器由自身 margin-left:auto 贴右（换到次行也贴右） */
 /* 随机人筛选（名单/快照两表共用）：横向“标签 + 下拉”，下拉用紧凑尺寸（全局 select 默认 width:100%）；
    内边距收到 sp-2/sp-5，给「一排放下」挤出十几像素（箭头位置在 select 背景图里，14px 余量仍够） */
-.newgan-filter { display: inline-flex; align-items: center; gap: var(--sp-2); white-space: nowrap; }
-.newgan-filter select { width: auto; padding: var(--sp-2) 20px var(--sp-2) var(--sp-2); }
+.newgen-filter { display: inline-flex; align-items: center; gap: var(--sp-2); white-space: nowrap; }
+.newgen-filter select { width: auto; padding: var(--sp-2) 20px var(--sp-2) var(--sp-2); }
 /* 搜索框：基准 130px 是「换行判定」用的值——**只有基准小，分页器才能留在同一排**（换行不看
    可收缩到多小）；给它 flex-grow 是为了在同一排还有余量时自己长起来（宽表里不会留一段死空白），
    max-width 不设更宽（搜索框不需要比一条查询更宽）；窄到极限时由 min-width 兜底 */

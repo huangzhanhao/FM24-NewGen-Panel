@@ -6,7 +6,7 @@
   import Icon from "../../ui/Icon.svelte";
   import { saveGeneratedImageAs } from "../../ui/generatedImageSave"; // 生成图另存为（与队列坞共用）
   import { showError } from "../../ui/dialog";
-  import { tip } from "../../stores/app.svelte";
+  import { appStore, tip } from "../../stores/app.svelte";
   import { t } from "../../text";
   import {
     imageaiStore,
@@ -133,7 +133,7 @@
             <!-- 保存并替换：图自带球员（队列产出/持久记录）或工作台选了数据源都可用，两者都没有才禁用 -->
             <button
               class="btn sm"
-              disabled={!canSaveReplace(img)}
+              disabled={!canSaveReplace(img) || appStore.busy || imageaiStore.queueAutoReplacing}
               use:tip={canSaveReplace(img) ? t.gen.saveReplace.btn : t.gen.saveReplace.needPlayer}
               onclick={() => onSaveReplace(img)}
             >

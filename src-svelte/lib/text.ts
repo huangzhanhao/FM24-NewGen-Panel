@@ -118,6 +118,8 @@ const zhCN = {
     /** 队列运行中执行删除时追加在删除确认文案后的那一段。删除本身已有确认框，
      *  这里并入同一段正文，避免「先问删除、再问队列」连弹两个框（一次操作只打扰一次）。 */
     queueScopeAppend: "\n\nAI 头像队列正在运行，继续将取消未完成的生成任务。",
+    /** 写 config.xml/快照期间的切档/切组拦截：后端持锁，这里给可读提示 */
+    scopeBusy: "正在写入 config.xml（替换或自动替换进行中），请等它完成后再切换存档或头像包。",
     rtfSet: "RTF ✓",
     rtfUnset: "未设置 RTF",
     fmSet: "FM ✓",
@@ -312,6 +314,12 @@ const zhCN = {
     needModel: "请先在「AI 生成头像」工作台选择服务商与模型",
     /** 渲染时抛出：无默认值且无数据源的占位符无法自动解析，只能由用户手工替换，故直接报错并列出变量名。 */
     missingPlaceholders: (keys: string[]) => `占位符未填充：${keys.join("、")}`,
+    /** 模板/提示词里出现未知变量名（多半是拼写错误）：只提示，不阻断生成。 */
+    unknownPlaceholders: (keys: string[]) =>
+      `未知占位符：${keys.join("、")}（不是可替换变量，将按默认值或空文本输出）`,
+    /** 用了模板默认值兜底的占位符（非阻断提示）：说明这些说法来自模板，不是名单里的事实。 */
+    defaultedPlaceholders: (keys: string[]) =>
+      `这些内容用了模板默认文案（名单里没有对应数据）：${keys.join("、")}`,
     // 数据源：名单/单人预览入口可把球员设为生图数据源，模板变量按名单记录自动填充
     source: {
       clear: "清除",
@@ -527,6 +535,9 @@ const zhCN = {
       confirmModeManual: "手动确认",
       confirmModeAuto: "全自动",
       confirmModeHintManual: "启动前需逐条确认：点队列行，在右侧核对并修改该条参数",
+      /** 全自动模式的去向说明：不逐条核对，生成完成后直接替换进 config.xml */
+      confirmModeHintAuto:
+        "生成完成后自动把本次成功的图按 UID 写入 config.xml（每名球员取第一张）",
       confirmModeAria: "确认方式",
       /** 单条确认按钮：把该行核对过的参数写回队列 */
       confirmBtn: "确认",
@@ -539,11 +550,19 @@ const zhCN = {
       /** 借用失败：该行入队后它的服务商/模型已不在配置里（能力位未知，不能在这里改参数） */
       borrowUnavailable: (name: string) => `「${name}」用的服务商或模型已不在配置里，无法核对这条的参数；可勾选后点「移除」，或从名单重新加入后再核对。`,
       count: (total: number) => `共 ${total} 条`,
+      /** 写档期间（批量替换 / 全自动收尾替换）启动按钮被禁用时的说明：后端会直接拒绝，别让人点了没反应。 */
+      startBlockedBusy: "正在写入 config.xml（替换或自动替换进行中），等它完成后再启动生成。",
       startConfirm: (n: number) =>
         `开始批量生成 ${n} 个排队任务？将逐条调用服务商接口并产生费用。`,
       /** 只跑勾选的排队条目（其余留在队列里） */
       startConfirmPicked: (n: number, rest: number) =>
         `开始批量生成已勾选的 ${n} 个任务？未勾选的 ${rest} 条会留在队列里，可稍后再启动。`,
+      /** 全自动批次的启动确认：除了费用，还要说清「收尾会把成功的图写进 config.xml」这件会改头像包的事，
+       *  并带上备份开关状态（它是「替换执行」面板里的那个开关，AI 台里看不到）。 */
+      startConfirmAuto: (n: number, backup: boolean) =>
+        `开始批量生成 ${n} 个排队任务？将逐条调用服务商接口并产生费用。生成完成后会把成功的图按 UID 自动写入 config.xml，替换这些球员现有的头像映射（写入前备份：${backup ? "开" : "关"}）。`,
+      startConfirmAutoPicked: (n: number, rest: number, backup: boolean) =>
+        `开始批量生成已勾选的 ${n} 个任务？未勾选的 ${rest} 条会留在队列里，可稍后再启动。生成完成后会把成功的图按 UID 自动写入 config.xml，替换这些球员现有的头像映射（写入前备份：${backup ? "开" : "关"}）。`,
       cancelConfirm:
         "取消后未提交的条目立即取消；已提交的会等待本次请求返回并保留结果（会产生费用）。确定取消？",
       cancellingHint:
@@ -566,6 +585,13 @@ const zhCN = {
       },
       finishedSummary: (finished: number, failed: number, total: number) =>
         `批量生成结束：成功 ${finished} · 失败 ${failed} · 共 ${total} 条`,
+      /** 「全自动」批次收尾自动替换的汇总行：未写入 = 落盘失败或映射没写进去（详见日志）。 */
+      autoReplaceSummary: (applied: number, total: number) =>
+        applied === total
+          ? `已自动写入 config.xml：${total} 张`
+          : `已自动写入 config.xml：${applied}/${total} 张（未写入 ${total - applied}，详见日志）`,
+      /** 收尾替换正在写盘（开始事件到汇总事件之间）：此时禁止切档/保存 */
+      autoReplaceWriting: "正在把本批成功图片写入 config.xml…",
       retryEntry: "重试本条",
       /** 执行期重试徽标：attempts 是「总尝试次数」（首发即 1），故实际重试次数 = attempts - 1。
        *  仅在 attempts > 1（即确实重试过）时展示。 */
@@ -601,7 +627,7 @@ const zhCN = {
     modeLabel: "模式：",
     optionsLabel: "选项设置：",
     optAllowDuplicates: "允许复用图片",
-    optFilterNewgan: "仅随机人",
+    optFilterNewgen: "仅随机人",
     optSaveBackup: "写入前备份",
     /** 三个替换模式：value 发往后端（协议值，勿改）；label/desc 为界面显示文案（与后端日志用词一致） */
     modes: [
@@ -677,7 +703,7 @@ const zhCN = {
     /** 批量取头像失败时挂在「头像」列表头提示上（逐图取不到仍是静默留白，那本来就是正常情况）。 */
     avatarFailHint: (why: string) =>
       `头像取数失败（${why}），本列留空；这不是「名单里没有脸」`,
-    colNewgan: "随机人",
+    colNewgen: "随机人",
     colGender: "性别",
     colAge: "年龄",
     colHeight: "身高",
@@ -694,10 +720,10 @@ const zhCN = {
     avatarLoading: "加载中…",
     avatarNotFound: "未找到头像图片",
     /** 随机人筛选（仅拓展名单显示）：标签 + 三个选项的文案。 */
-    newganFilterLabel: "随机人",
-    newganAny: "任意",
-    newganYes: "是",
-    newganNo: "否",
+    newgenFilterLabel: "随机人",
+    newgenAny: "任意",
+    newgenYes: "是",
+    newgenNo: "否",
     /** 球员/职员视图切换（仅混合名单显示）：标签 + 三个选项 + 视图内无记录的空态文案。 */
     rosterViewLabel: "视图",
     rosterViewAll: "全部",
@@ -771,6 +797,8 @@ const zhCN = {
     title: "运行日志",
     onlyLevel: "仅该级别",
     openFileBtn: "打开日志文件",
+    /** 在系统文件管理器中定位日志文件（其所在目录即应用数据目录，路径随平台不同） */
+    openDirBtn: "打开数据目录",
     clearBtn: "清空显示",
     closeAria: "关闭日志面板",
   },
@@ -1081,6 +1109,8 @@ const zhTW: Dict = {
     /** 队列运行中执行删除时追加在删除确认文案后的那一段。删除本身已有确认框，
      *  这里并入同一段正文，避免「先问删除、再问队列」连弹两个框（一次操作只打扰一次）。 */
     queueScopeAppend: "\n\nAI 頭像佇列正在執行，繼續將取消未完成的生成任務。",
+    /** 写 config.xml/快照期间的切档/切组拦截：后端持锁，这里给可读提示 */
+    scopeBusy: "正在寫入 config.xml（替換或自動替換進行中），請等它完成後再切換存檔或頭像包。",
     rtfSet: "RTF ✓",
     rtfUnset: "未設定 RTF",
     fmSet: "FM ✓",
@@ -1275,6 +1305,12 @@ const zhTW: Dict = {
     needModel: "請先在「AI 生成頭像」工作臺選擇服務商與模型",
     /** 渲染时抛出：无默认值且无数据源的占位符无法自动解析，只能由用户手工替换，故直接报错并列出变量名。 */
     missingPlaceholders: (keys: string[]) => `佔位符未填充：${keys.join("、")}`,
+    /** 模板/提示词里出现未知变量名（多半是拼写错误）：只提示，不阻断生成。 */
+    unknownPlaceholders: (keys: string[]) =>
+      `未知佔位符：${keys.join("、")}（不是可替換變數，將按預設值或空文字輸出）`,
+    /** 用了模板預設值兜底的佔位符（非阻斷提示）：說明這些說法來自模板，不是名單裡的事實。 */
+    defaultedPlaceholders: (keys: string[]) =>
+      `這些內容用了模板預設文案（名單裡沒有對應資料）：${keys.join("、")}`,
     // 数据源：名单/单人预览入口可把球员设为生图数据源，模板变量按名单记录自动填充
     source: {
       clear: "清除",
@@ -1490,6 +1526,9 @@ const zhTW: Dict = {
       confirmModeManual: "手動確認",
       confirmModeAuto: "全自動",
       confirmModeHintManual: "啟動前需逐條確認：點佇列列，在右側核對並修改該條參數",
+      /** 全自動模式的去向說明：不逐條核對，生成完成後直接替換進 config.xml */
+      confirmModeHintAuto:
+        "生成完成後自動把本次成功的圖按 UID 寫入 config.xml（每名球員取第一張）",
       confirmModeAria: "確認方式",
       /** 單條確認按鈕：把該列核對過的參數寫回佇列 */
       confirmBtn: "確認",
@@ -1502,11 +1541,18 @@ const zhTW: Dict = {
       /** 借用失敗：該列入列後它的服務商/模型已不在設定裡（能力位未知，不能在這裡改參數） */
       borrowUnavailable: (name: string) => `「${name}」用的服務商或模型已不在設定裡，無法核對這條的參數；可勾選後點「移除」，或從名單重新加入後再核對。`,
       count: (total: number) => `共 ${total} 條`,
+      /** 寫檔期間（批次替換 / 全自動收尾替換）啟動按鈕被停用時的說明。 */
+      startBlockedBusy: "正在寫入 config.xml（替換或自動替換進行中），等它完成後再啟動生成。",
       startConfirm: (n: number) =>
         `開始批次生成 ${n} 個排隊任務？將逐條呼叫服務商介面並產生費用。`,
       /** 只跑勾選的排隊條目（其餘留在佇列裡） */
       startConfirmPicked: (n: number, rest: number) =>
         `開始批次生成已勾選的 ${n} 個任務？未勾選的 ${rest} 條會留在佇列裡，可稍後再啟動。`,
+      /** 全自動批次的啟動確認：除了費用，還要說明收尾會把成功的圖寫進 config.xml，並帶上備份開關狀態。 */
+      startConfirmAuto: (n: number, backup: boolean) =>
+        `開始批次生成 ${n} 個排隊任務？將逐條呼叫服務商介面並產生費用。生成完成後會把成功的圖按 UID 自動寫入 config.xml，取代這些球員現有的頭像對應（寫入前備份：${backup ? "開" : "關"}）。`,
+      startConfirmAutoPicked: (n: number, rest: number, backup: boolean) =>
+        `開始批次生成已勾選的 ${n} 個任務？未勾選的 ${rest} 條會留在佇列裡，可稍後再啟動。生成完成後會把成功的圖按 UID 自動寫入 config.xml，取代這些球員現有的頭像對應（寫入前備份：${backup ? "開" : "關"}）。`,
       cancelConfirm:
         "取消後未提交的條目立即取消；已提交的會等待本次請求返回並保留結果（會產生費用）。確定取消？",
       cancellingHint:
@@ -1529,6 +1575,13 @@ const zhTW: Dict = {
       },
       finishedSummary: (finished: number, failed: number, total: number) =>
         `批次生成結束：成功 ${finished} · 失敗 ${failed} · 共 ${total} 條`,
+      /** 「全自動」批次收尾自動替換的彙總行：未寫入 = 落盤失敗或映射沒寫進去（詳見日誌）。 */
+      autoReplaceSummary: (applied: number, total: number) =>
+        applied === total
+          ? `已自動寫入 config.xml：${total} 張`
+          : `已自動寫入 config.xml：${applied}/${total} 張（未寫入 ${total - applied}，詳見日誌）`,
+      /** 收尾替换正在写盘（开始事件到汇总事件之间）：此时禁止切档/保存 */
+      autoReplaceWriting: "正在把本批成功圖片寫入 config.xml…",
       retryEntry: "重試本條",
       /** 执行期重试徽标：attempts 是「总尝试次数」（首发即 1），故实际重试次数 = attempts - 1。
        *  仅在 attempts > 1（即确实重试过）时展示。 */
@@ -1564,7 +1617,7 @@ const zhTW: Dict = {
     modeLabel: "模式：",
     optionsLabel: "選項設定：",
     optAllowDuplicates: "允許複用圖片",
-    optFilterNewgan: "僅隨機人",
+    optFilterNewgen: "僅隨機人",
     optSaveBackup: "寫入前備份",
     /** 三个替换模式：value 发往后端（协议值，勿改）；label/desc 为界面显示文案（与后端日志用词一致） */
     modes: [
@@ -1640,7 +1693,7 @@ const zhTW: Dict = {
     /** 批量取头像失败时挂在「头像」列表头提示上（逐图取不到仍是静默留白，那本来就是正常情况）。 */
     avatarFailHint: (why: string) =>
       `頭像取數失敗（${why}），本列留空；這不是「名單裡沒有臉」`,
-    colNewgan: "隨機人",
+    colNewgen: "隨機人",
     colGender: "性別",
     colAge: "年齡",
     colHeight: "身高",
@@ -1657,10 +1710,10 @@ const zhTW: Dict = {
     avatarLoading: "載入中…",
     avatarNotFound: "未找到頭像圖片",
     /** 随机人筛选（仅拓展名单显示）：标签 + 三个选项的文案。 */
-    newganFilterLabel: "隨機人",
-    newganAny: "任意",
-    newganYes: "是",
-    newganNo: "否",
+    newgenFilterLabel: "隨機人",
+    newgenAny: "任意",
+    newgenYes: "是",
+    newgenNo: "否",
     /** 球员/职员视图切换（仅混合名单显示）：标签 + 三个选项 + 视图内无记录的空态文案。 */
     rosterViewLabel: "檢視",
     rosterViewAll: "全部",
@@ -1734,6 +1787,8 @@ const zhTW: Dict = {
     title: "執行日誌",
     onlyLevel: "僅該級別",
     openFileBtn: "開啟日誌檔案",
+    /** 在系統檔案管理器中定位日誌檔案（其所在目錄即應用資料目錄，路徑隨平台不同） */
+    openDirBtn: "開啟資料目錄",
     clearBtn: "清空顯示",
     closeAria: "關閉日誌面板",
   },
@@ -2045,6 +2100,9 @@ const en: Dict = {
      *  这里并入同一段正文，避免「先问删除、再问队列」连弹两个框（一次操作只打扰一次）。 */
     queueScopeAppend:
       "\n\nThe AI avatar queue is running; continuing cancels unfinished generation tasks.",
+    /** 写 config.xml/快照期间的切档/切组拦截：后端持锁，这里给可读提示 */
+    scopeBusy:
+      "config.xml is being written (replace or automatic replace in progress). Wait for it to finish before switching the profile or facepack.",
     rtfSet: "RTF ✓",
     rtfUnset: "No RTF",
     fmSet: "FM ✓",
@@ -2259,6 +2317,12 @@ const en: Dict = {
     /** 渲染时抛出：无默认值且无数据源的占位符无法自动解析，只能由用户手工替换，故直接报错并列出变量名。 */
     missingPlaceholders: (keys: string[]) =>
       `Unfilled placeholders: ${keys.join(", ")}`,
+    /** 模板/提示词里出现未知变量名（多半是拼写错误）：只提示，不阻断生成。 */
+    unknownPlaceholders: (keys: string[]) =>
+      `Unknown placeholders: ${keys.join(", ")} (not a variable; they fall back to the default or empty text)`,
+    /** Placeholders filled from the template's own default text (non-blocking hint). */
+    defaultedPlaceholders: (keys: string[]) =>
+      `These use the template's default wording (the roster has no such data): ${keys.join(", ")}`,
     // 数据源：名单/单人预览入口可把球员设为生图数据源，模板变量按名单记录自动填充
     source: {
       clear: "Clear",
@@ -2482,6 +2546,9 @@ const en: Dict = {
       confirmModeAuto: "Fully automatic",
       confirmModeHintManual:
         "Each entry must be confirmed before starting: click a queue row to review and edit it on the right",
+      /** Where the images go in fully-automatic mode. */
+      confirmModeHintAuto:
+        "when generation finishes, this batch's successful images are written into config.xml by UID (first image per player)",
       confirmModeAria: "Confirmation mode",
       /** Per-entry confirm button: writes the reviewed parameters back to the queue. */
       confirmBtn: "Confirm",
@@ -2495,11 +2562,20 @@ const en: Dict = {
       borrowUnavailable: (name: string) =>
         `The provider or model used by "${name}" is no longer configured, so its parameters can't be reviewed here. Pick the row and remove it, or re-add the player from the roster.`,
       count: (total: number) => `${total} total`,
+      /** Why the start button is disabled while config.xml is being written. */
+      startBlockedBusy:
+        "config.xml is being written (replace or automatic replace in progress). Start generation after it finishes.",
       startConfirm: (n: number) =>
         `Start batch generation of ${n} queued tasks? Each will call the provider API and incur charges.`,
       /** Only the checked queue entries run; the rest stay queued. */
       startConfirmPicked: (n: number, rest: number) =>
         `Start batch generation of the ${n} checked tasks? The other ${rest} stay queued for later.`,
+      /** Start confirmation for an automatic batch: besides the cost, say that the successful images are written
+       *  into config.xml when the run finishes, and show the backup switch (it lives on the Replace panel). */
+      startConfirmAuto: (n: number, backup: boolean) =>
+        `Start batch generation of ${n} queued tasks? Each will call the provider API and incur charges. When generation finishes, the successful images are written into config.xml by UID, replacing those players' current face mappings (backup before writing: ${backup ? "on" : "off"}).`,
+      startConfirmAutoPicked: (n: number, rest: number, backup: boolean) =>
+        `Start batch generation of the ${n} checked tasks? The other ${rest} stay queued for later. When generation finishes, the successful images are written into config.xml by UID, replacing those players' current face mappings (backup before writing: ${backup ? "on" : "off"}).`,
       cancelConfirm:
         "Unsubmitted entries are cancelled immediately; already-submitted ones wait for this request to return and keep their results (charges apply). Cancel anyway?",
       cancellingHint:
@@ -2523,6 +2599,13 @@ const en: Dict = {
       },
       finishedSummary: (finished: number, failed: number, total: number) =>
         `Batch generation finished: ${finished} succeeded · ${failed} failed · ${total} total`,
+      /** Summary line for the fully-automatic batch's final auto-replace; "not written" = save or mapping failure (see logs). */
+      autoReplaceSummary: (applied: number, total: number) =>
+        applied === total
+          ? `Automatically written into config.xml: ${total} image(s)`
+          : `Automatically written into config.xml: ${applied}/${total} (${total - applied} not written, see logs)`,
+      /** Final auto-replace is writing to disk (between the start and summary events); profile/save actions are blocked. */
+      autoReplaceWriting: "Writing this batch's successful images into config.xml…",
       retryEntry: "Retry this entry",
       /** 执行期重试徽标：attempts 是「总尝试次数」（首发即 1），故实际重试次数 = attempts - 1。
        *  仅在 attempts > 1（即确实重试过）时展示。 */
@@ -2558,7 +2641,7 @@ const en: Dict = {
     modeLabel: "Mode:",
     optionsLabel: "Options:",
     optAllowDuplicates: "Allow image reuse",
-    optFilterNewgan: "NewGAN only",
+    optFilterNewgen: "NewGen only",
     optSaveBackup: "Backup before writing",
     /** 三个替换模式：value 发往后端（协议值，勿改）；label/desc 为界面显示文案（与后端日志用词一致） */
     modes: [
@@ -2636,7 +2719,7 @@ const en: Dict = {
     /** 批量取头像失败时挂在「头像」列表头提示上（逐图取不到仍是静默留白，那本来就是正常情况）。 */
     avatarFailHint: (why: string) =>
       `Failed to load avatars (${why}); this column stays empty — it does not mean the roster has no faces`,
-    colNewgan: "NewGAN",
+    colNewgen: "NewGen",
     colGender: "Gender",
     colAge: "Age",
     colHeight: "Height",
@@ -2653,10 +2736,10 @@ const en: Dict = {
     avatarLoading: "Loading…",
     avatarNotFound: "Avatar image not found",
     /** 随机人筛选（仅拓展名单显示）：标签 + 三个选项的文案。 */
-    newganFilterLabel: "NewGAN",
-    newganAny: "Any",
-    newganYes: "Yes",
-    newganNo: "No",
+    newgenFilterLabel: "NewGen",
+    newgenAny: "Any",
+    newgenYes: "Yes",
+    newgenNo: "No",
     /** 球员/职员视图切换（仅混合名单显示）：标签 + 三个选项 + 视图内无记录的空态文案。 */
     rosterViewLabel: "View",
     rosterViewAll: "All",
@@ -2731,6 +2814,8 @@ const en: Dict = {
     title: "Run log",
     onlyLevel: "This level only",
     openFileBtn: "Open log file",
+    /** Reveal the log file in the system file manager (its folder is the app data folder) */
+    openDirBtn: "Open data folder",
     clearBtn: "Clear view",
     closeAria: "Close log panel",
   },

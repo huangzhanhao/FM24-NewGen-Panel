@@ -27,10 +27,10 @@
 
   // 随机人筛选（与名单预览同款，仅拓展名单显示）：'any' 任意 / 'yes' 仅随机人 / 'no' 仅真实球员。
   // 判据同为 uid 的 r- 前缀——config.xml 的 to 字段就是名单里的 UID 原文，两种表口径一致。
-  let newganFilter = $state<"any" | "yes" | "no">("any");
+  let newgenFilter = $state<"any" | "yes" | "no">("any");
   const isExtRoster = $derived(appStore.lastRtfScan?.detailed ?? false);
   // 生效筛选：非拓展名单（下拉被隐藏）时强制按「任意」，避免旧筛选残留在视图里
-  const newganQuery = $derived<"any" | "yes" | "no">(isExtRoster ? newganFilter : "any");
+  const newgenQuery = $derived<"any" | "yes" | "no">(isExtRoster ? newgenFilter : "any");
 
   // ---- 本地分页骨架：后端一次给全量条目，UID 搜索与随机人筛选都在前端内存完成，翻页不产生请求 -----------------------
   //      （显式标注 paged 类型：select 闭包引用 paged，否则 TS 判定循环推断）
@@ -42,14 +42,14 @@
     shouldLoad: () => readable, // 未读取时只留引导空态，不查询
     onReset: () => {
       blobs.clear(); // 换快照：旧头像图一并作废回收
-      newganFilter = "any"; // 新快照也从「任意」看起
+      newgenFilter = "any"; // 新快照也从「任意」看起
     },
     select: (entries) => {
       let out = entries;
       const search = paged.search.trim().toLowerCase();
       if (search) out = out.filter((e) => e.uid.toLowerCase().includes(search));
-      if (isExtRoster && newganQuery !== "any") {
-        const want = newganQuery === "yes";
+      if (isExtRoster && newgenQuery !== "any") {
+        const want = newgenQuery === "yes";
         out = out.filter((e) => e.uid.startsWith("r-") === want);
       }
       return out;
@@ -131,19 +131,23 @@
         <input
           type="search"
           placeholder={t.snapshot.searchPlaceholder}
-          bind:value={paged.search}
-          oninput={() => (paged.page = 0)}
+          bind:value={paged.searchDraft}
+          oninput={() => paged.commitSearch()}
+          onkeydown={(e) => {
+            if (e.key === "Enter") paged.commitSearch(true);
+          }}
+          onblur={() => paged.commitSearch(true)}
           aria-label={t.snapshot.searchPlaceholder}
         />
       </div>
       <!-- 随机人筛选：与名单预览同款（仅拓展名单显示，默认「任意」）；改筛选即回第 1 页 -->
       {#if isExtRoster}
-        <label class="newgan-filter">
-          <span class="muted small">{t.table.newganFilterLabel}</span>
-          <select bind:value={newganFilter} onchange={() => (paged.page = 0)} aria-label={t.table.newganFilterLabel}>
-            <option value="any">{t.table.newganAny}</option>
-            <option value="yes">{t.table.newganYes}</option>
-            <option value="no">{t.table.newganNo}</option>
+        <label class="newgen-filter">
+          <span class="muted small">{t.table.newgenFilterLabel}</span>
+          <select bind:value={newgenFilter} onchange={() => (paged.page = 0)} aria-label={t.table.newgenFilterLabel}>
+            <option value="any">{t.table.newgenAny}</option>
+            <option value="yes">{t.table.newgenYes}</option>
+            <option value="no">{t.table.newgenNo}</option>
           </select>
         </label>
       {/if}
@@ -224,7 +228,7 @@
   {:else}
     <div class="empty">
       <Icon name={paged.search ? "search" : "file"} stroke={1.8} />
-      <p>{paged.search ? t.snapshot.noMatchHint : t.snapshot.emptyHint}</p>
+      <p>{paged.search || paged.searchDraft.trim() ? t.snapshot.noMatchHint : t.snapshot.emptyHint}</p>
     </div>
   {/if}
 </div>

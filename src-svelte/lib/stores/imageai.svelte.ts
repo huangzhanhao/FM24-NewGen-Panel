@@ -2,10 +2,13 @@
  *  queue 是后端快照的镜像（唯一写入方 setQueue），事件订阅为进程级（App 挂载时调用 initQueueListeners 一次）。 */
 import { listen } from '@tauri-apps/api/event';
 import { api } from '../services/api';
-import { appStore } from './app.svelte';
+import { appStore, refreshSnapshot } from './app.svelte';
 import { loadImageBlobUrl } from '../services/images';
 import { t } from '../text';
 import type {
+  AutoReplaceEvent,
+  AutoReplaceStart,
+  AutoReplaceSummary,
   Capabilities,
   GenErrorKind,
   GenRequest,
@@ -32,6 +35,24 @@ export const VARIABLE_HINTS: ReadonlyArray<readonly [string, string]> = [
   ['expression', '表情'], ['pose', '动作'], ['lighting', '打光方向'], ['bgTone', '背景'],
   ['ca', 'CA'], ['pa', 'PA'], ['uid', 'UID'],
 ];
+
+/** 已注册变量名集合（与上面 VARIABLE_HINTS 同源）：未知键提示的唯一判据。 */
+const KNOWN_VARIABLES: ReadonlySet<string> = new Set(VARIABLE_HINTS.map(([key]) => key));
+
+/** 正文里出现、但**不是**已注册变量的占位符键名（去重、按首次出现顺序）。
+ *  解析口径与后端 `image_ai::render` 一致：`{{` 到最近 `}}` 之间是表达式，首个 `|` 之前为键（两侧空白忽略）。
+ *  只用于**非阻断提示**：未知键不会被替换，渲染时按默认值或空文本输出，不拦下生成/入队。 */
+export function unknownPlaceholders(body: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const m of body.matchAll(/\{\{([\s\S]*?)\}\}/g)) {
+    const key = (m[1] ?? '').split('|')[0].trim();
+    if (!key || KNOWN_VARIABLES.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    out.push(key);
+  }
+  return out;
+}
 
 /** 解析 宽×高（小写 `x`）/「宽*高」尺寸。 */
 export function parseSize(s: string): [number, number] | null {
@@ -187,6 +208,9 @@ export const imageaiStore = $state({
   /** 输入框是否被手工改过。未改 → 每次生成都重掷随机细节（组装新提示词再发出）；
    *  改过 → 原样发送框内文本，不用后端组装结果覆盖用户的修改。 */
   promptDirty: false,
+  /** 最近一次后端组装里「用了模板默认值兜底」的占位符键（不拦生成，只提示）。
+   *  框内被手工改过（promptDirty）或换成自己写的文本时清空——那时提示已不对应当前正文。 */
+  promptDefaults: [] as string[],
   negative: '',
   size: '350x350', // 不在任何模型预设里时 UI 自动落「自定义…」
   n: 1,
@@ -227,8 +251,19 @@ export const imageaiStore = $state({
   /** 最近一次批量收尾摘要；下次 queueStart 时复位。 */
   queueFinished: null as QueueFinished | null,
   /** 启动方式：true = 全自动（点启动即提交，原行为）；false = 手动确认（逐条核对参数后才启动）。
-   *  会话内状态，不落盘——它是一次操作时的选择，不是用户偏好。 */
+   *  会话内状态，不落盘——它是一次操作时的选择，不是用户偏好。
+   *  【全自动同时决定生成后的去向】后端在本批收尾后把成功出图按 UID **整批一次**写入 config.xml
+   *  （作用域与备份开关随启动固化，见 queueStart）；手动确认只生成、不替换。 */
   queueAutoConfirm: true,
+  /** 「全自动」批次收尾自动替换的汇总（gen:queue:autoreplace 事件写入；下次 queueStart 复位）。
+   *  null = 本批未开自动替换、尚无结果、或没有成功条目。 */
+  queueAutoReplace: null as AutoReplaceSummary | null,
+  /** 收尾自动替换正在写 config.xml/快照（gen:queue:autoreplace:start → 汇总事件之间）。
+   *  后端同时持有全局写锁；前端据此在事件往返的空窗里也禁用切档与保存。 */
+  queueAutoReplacing: false,
+  /** 当前批次的关联 id（queueStart 生成并随 start_queue 传给后端）。
+   *  开始/汇总事件原样带回；与它不一致的事件一律是上一批迟到的，必须丢弃。 */
+  queueBatchId: null as string | null,
   /** 手动模式下被核对的那一条（右侧工作台此刻装的是该行的参数，见 queueBorrowForm）。会话内、不落盘：
    *  它只是「现在在看哪一条」的临时光标，刷新后重新点一行即可。 */
   queueSelectedId: null as string | null,
@@ -506,13 +541,16 @@ export async function applyTemplate(id: string) {
   imageaiStore.negative = tpl.negative;
   const sp = imageaiStore.sourcePlayer;
   try {
-    imageaiStore.prompt = sp
-      ? (await api.previewPrompt(sp.uid, id)).text
-      : (await api.renderPrompt(tpl.body)).text;
+    const rendered = sp
+      ? await api.previewPrompt(sp.uid, id)
+      : await api.renderPrompt(tpl.body);
+    imageaiStore.prompt = rendered.text;
+    imageaiStore.promptDefaults = rendered.defaulted; // 「这些说法来自模板兜底」的提示源
     imageaiStore.promptDirty = false;
   } catch (e) {
     // 失败时正文退回模板原文，不留上一个模板的残文；错误仍向上抛。
     imageaiStore.prompt = tpl.body;
+    imageaiStore.promptDefaults = [];
     throw e;
   }
 }
@@ -533,6 +571,7 @@ async function rerollCore(uid: string, isCurrent: () => boolean) {
     const rendered = await api.previewPrompt(uid, imageaiStore.templateId);
     if (!isCurrent()) return;
     imageaiStore.prompt = rendered.text;
+    imageaiStore.promptDefaults = rendered.defaulted;
     imageaiStore.promptDirty = false;
   } catch {
     // 组装失败不打断选人/核对流程
@@ -579,6 +618,7 @@ export async function generate(meta?: { size?: string; seed?: string }) {
       : await api.renderPrompt(imageaiStore.prompt);
     if (rendered.missing.length > 0) throw new Error(t.gen.missingPlaceholders(rendered.missing));
     imageaiStore.prompt = rendered.text; // 回填：框内文本与实发一致
+    imageaiStore.promptDefaults = rendered.defaulted;
     imageaiStore.promptDirty = false;
     const caps = imageaiStore.modelInfo?.capabilities;
     // 同参重生：meta 提供原图尺寸/Seed（'' = 随机）；不传则用工作台当前值。
@@ -812,12 +852,35 @@ export async function enqueuePlayers(rows: ReadonlyArray<PlayerRow>): Promise<nu
   return entries.length;
 }
 
+/** 批次 id 序号（模块内递增）：与时间戳拼成不重复的关联 id。 */
+let queueBatchSeq = 0;
+/** 生成新的批次 id。前端先生成并记录，再随启动传给后端：
+ *  这样「新一轮开始」瞬间旧批事件就会被丢弃；若等后端返回 id，返回前的旧事件仍会漏进来。 */
+function nextQueueBatchId(): string {
+  queueBatchSeq += 1;
+  return `${Date.now().toString(36)}-${queueBatchSeq}`;
+}
+
 /** 启动批量生成。`ids` 只跑这些条目（按勾选启动），省略即跑全部排队条目。
- *  后端校验失败（缺 Key/重入）会抛错；成功则乐观置 running。 */
+ *  后端校验失败（缺 Key/重入）会抛错；成功则乐观置 running。
+ *  【全自动 = 收尾整批替换】autoReplace 与备份开关随启动交给后端，作用域（档/组）也由后端
+ *  在这一刻固化：收尾后**一次**写盘（一轮改写 + 一份备份，不再逐张走「保存并替换」），
+ *  运行中切档/切组不影响本批；结果经 gen:queue:autoreplace 汇总推送（见 initQueueListeners）。 */
 export async function queueStart(ids?: string[]) {
+  // 先换批次 id 再清状态：旧批的 start/汇总事件从此 id 不匹配，不会污染新批界面。
+  const batchId = nextQueueBatchId();
+  imageaiStore.queueBatchId = batchId;
   imageaiStore.queueFinished = null; // 新一批开始：收起上一次收尾摘要
+  imageaiStore.queueAutoReplace = null; // 上一次的自动替换汇总一并收起
+  imageaiStore.queueAutoReplacing = false; // 上一轮的「正在写入」态不得带进新一批
   imageaiStore.queueCancelling = false; // 上一轮的取消过渡态不得带进新一批
-  await api.startQueue(ids);
+  try {
+    await api.startQueue(ids, imageaiStore.queueAutoConfirm, appStore.saveBackup, batchId);
+  } catch (e) {
+    // 启动失败：清掉本次 id（旧批事件也会因 id 不匹配被丢弃），让下一次启动重新生成。
+    imageaiStore.queueBatchId = null;
+    throw e;
+  }
   imageaiStore.queueRunning = true;
 }
 
@@ -873,6 +936,7 @@ export function queueBorrowForm(id: string | null): boolean {
   imageaiStore.prompt = req.prompt;
   // 该行文本已定稿：标 dirty 让「重掷」不再用后端组装结果覆盖它。
   imageaiStore.promptDirty = true;
+  imageaiStore.promptDefaults = []; // 借用行自带文本，上一轮的「默认值兜底」提示不再对应它
   imageaiStore.negative = req.negativePrompt;
   imageaiStore.size = req.size;
   imageaiStore.n = req.n;
@@ -1128,6 +1192,26 @@ export async function initQueueListeners(onError: (e: unknown) => void): Promise
     // 批量生成把记录写进 gallery.json，但画廊只在进工作台时拉过一次：此处补拉，否则新产出的记录
     // 要重进工作台才看得见（与队列快照同批刷新）。
     void loadGalleryRecords().catch(queueErrorHandler);
+  });
+  // 「全自动」批次的收尾替换：开始事件先到（后端已持有写锁），汇总事件收尾。
+  // 逐张触发的旧实现已移除——后端收尾一次性应用（见 queueStart 的注释），前端只收结果。
+  // 两个事件都带 batchId：与当前批次不一致的一律丢弃，避免上一批迟到的事件挂到新批界面。
+  await listen<AutoReplaceStart>('gen:queue:autoreplace:start', (e) => {
+    if (e.payload.batchId !== imageaiStore.queueBatchId) return;
+    imageaiStore.queueAutoReplacing = true;
+    // 同步刷新快照：让 appStore.busy（snapshot.replacing）也变为 true，
+    // 复用既有「替换中」禁用逻辑（ReplacePanel / PlayerViewer / SetupCard）。
+    void refreshSnapshot().catch(queueErrorHandler);
+  });
+  await listen<AutoReplaceEvent>('gen:queue:autoreplace', (e) => {
+    if (e.payload.batchId !== imageaiStore.queueBatchId) return;
+    imageaiStore.queueAutoReplacing = false;
+    // 只存展示字段（batchId 是内部关联标识）；0 条可写不展示汇总行，但仍要退出写入态。
+    const { total, applied, missed, failed } = e.payload.summary;
+    imageaiStore.queueAutoReplace = total > 0 ? { total, applied, missed, failed } : null;
+    // 替换给画廊记录补了保存落点，刷新让画廊即时可见；快照刷新解除 appStore.busy。
+    void loadGalleryRecords().catch(queueErrorHandler);
+    void refreshSnapshot().catch(queueErrorHandler);
   });
 }
 

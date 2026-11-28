@@ -29,6 +29,7 @@
     rerollPrompt,
     runningQueueEntry,
     SEED_MAX,
+    unknownPlaceholders,
   } from "../../stores/imageai.svelte";
   import NumberStepper from "./NumberStepper.svelte";
 
@@ -45,6 +46,8 @@
   const caps = $derived(imageaiStore.modelInfo?.capabilities);
 
   // 字数计数：超限判定 promptOver 由 store 单点派生（跨组件共用），这里只渲染计数
+  // 正文里出现未知变量名（多半是拼写错误）：只提示、不拦生成（渲染口径见 unknownPlaceholders）
+  const unknownPromptKeys = $derived(unknownPlaceholders(imageaiStore.prompt));
   /** 队列正在跑的那条：占用期间本卡只读展示它，跑完恢复可编辑表单。 */
   const queueTask = $derived(runningQueueEntry());
   /** 借用中的那条队列行：手动模式下点左侧队列行，本卡的原表单就被借给该行（参数由 store 灌入）。
@@ -392,7 +395,11 @@
       rows="4"
       bind:value={imageaiStore.prompt}
       class:invalid={imageaiStore.promptOver}
-      oninput={() => (imageaiStore.promptDirty = true)}
+      oninput={() => {
+        imageaiStore.promptDirty = true;
+        // 正文已不是后端组装的那份：上一轮的「默认值兜底」提示不再对应当前文本，收起。
+        imageaiStore.promptDefaults = [];
+      }}
     ></textarea>
     {#if rerollUid}
       <button type="button" class="reroll-btn" use:tip={t.gen.rerollPromptTitle} onclick={onReroll}>
@@ -402,6 +409,14 @@
   </div>
   {#if imageaiStore.promptOver}
     <p class="field-error">{t.gen.promptTooLong(promptLimit)}</p>
+  {/if}
+  {#if unknownPromptKeys.length > 0}
+    <p class="field-warn">{t.gen.unknownPlaceholders(unknownPromptKeys)}</p>
+  {/if}
+  <!-- 用了模板默认值兜底的占位符：不拦生成（有默认值就算已填充），只说明「这些说法不是名单里的事实」。
+       低强度提示（muted）而非警告色：它属于正常情况——基础名单本来就没有俱乐部/职业这类字段。 -->
+  {#if imageaiStore.promptDefaults.length > 0}
+    <p class="muted small">{t.gen.defaultedPlaceholders(imageaiStore.promptDefaults)}</p>
   {/if}
 
   <!-- 负向提示词：模型不声明该能力位时整块不渲染（值仍留在 store 里但不发送）；

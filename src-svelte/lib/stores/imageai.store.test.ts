@@ -8,9 +8,10 @@ vi.mock('../services/api', () => ({
     renderPrompt: vi.fn(async (body: string) => ({
       text: body.replace(/\{\{(\w+)\|([^}]*)\}\}/g, '$2'),
       missing: [],
+      defaulted: [],
     })),
     // 数据源：按 uid 拼一句可区分的渲染结果（个别用例会 mockResolvedValueOnce 覆盖）
-    previewPrompt: vi.fn(async (uid: string) => ({ text: `${uid} 的渲染结果`, missing: [] })),
+    previewPrompt: vi.fn(async (uid: string) => ({ text: `${uid} 的渲染结果`, missing: [], defaulted: [] })),
     // images 留空：generate 的 blob 加载循环不执行，单张路径无需替身 readImage
     generateImage: vi.fn(async () => ({ images: [] })),
     // 队列增量采集/持久记录载入要读图片字节：给 1 字节替身，避免触碰真实 read_image IPC。
@@ -42,9 +43,24 @@ vi.mock('../services/api', () => ({
   },
 }));
 
-// saveAndReplace 读「替换执行」面板共享的备份开关：替身成普通对象即可（store 只读这一个字段）。
+// saveAndReplace / queueStart 读「替换执行」面板共享的备份开关：替身成普通对象即可（store 只读这一个字段）。
 vi.mock('./app.svelte', () => ({
-  appStore: { saveBackup: true },
+  appStore: {
+    saveBackup: true,
+  },
+  // 自动替换开始/收尾事件会刷新快照（驱动 appStore.busy）；单测里只需一个可 await 的替身。
+  refreshSnapshot: vi.fn(async () => {}),
+}));
+
+// 队列进度/收尾事件：捕获 handler 供用例手动派发（自动替换的作用域守卫经 gen:queue:progress 触发）。
+const { eventHandlers } = vi.hoisted(() => ({
+  eventHandlers: new Map<string, (e: { payload: unknown }) => void>(),
+}));
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: vi.fn(async (event: string, handler: (e: { payload: unknown }) => void) => {
+    eventHandlers.set(event, handler);
+    return () => eventHandlers.delete(event);
+  }),
 }));
 
 // formatError 只在弹窗侧用到 message；替身避免触碰 Tauri dialog 插件。
@@ -65,6 +81,7 @@ import {
   enqueuePlayers,
   generate,
   imageaiStore,
+  initQueueListeners,
   isRetryableErrorKind,
   loadImageState,
   rerollBorrowed,
@@ -94,6 +111,7 @@ import {
   stageOwnerId,
   toggleSelect,
   toggleSelectPage,
+  unknownPlaceholders,
   validateSizeRules,
   SEED_MAX,
 } from './imageai.svelte';
@@ -187,6 +205,7 @@ describe('queue store', () => {
     vi.mocked(api.renderPrompt).mockClear();
     vi.mocked(api.previewPrompt).mockClear();
     vi.mocked(api.addToQueue).mockClear();
+    vi.mocked(api.startQueue).mockClear();
     // cancelQueue 用了一次性替身（mockImplementationOnce / mockRejectedValueOnce）：`mockClear()`
     // **不清**once 队列，若某次断言在消费它之前就抛错，残留会泄漏到随后用例。故 reset 后重挂默认实现。
     vi.mocked(api.cancelQueue).mockReset();
@@ -201,6 +220,11 @@ describe('queue store', () => {
     // 逐条确认的会话态同样不得跨用例：残留的选中/借用会让下一条用例误判「还需不需要确认」。
     queueClearSelection();
     imageaiStore.queueConfirmedIds = {};
+    // 自动替换的会话态同理（收尾汇总不得跨用例）；确认方式回默认全自动。
+    imageaiStore.queueAutoConfirm = true;
+    imageaiStore.queueAutoReplace = null;
+    imageaiStore.queueAutoReplacing = false;
+    imageaiStore.queueBatchId = null;
   });
 
   it('toggleSelect / toggleSelectPage / clearSelection / selectedCount', () => {
@@ -326,6 +350,68 @@ describe('queue store', () => {
     expect(queueStartIds(entries, {})).toEqual(['q1', 'q2', 'q3']);
     // 只勾了非排队条目：同样回落到全部排队条目，避免出现「点了启动却什么都没跑」
     expect(queueStartIds(entries, { q4: true })).toEqual(['q1', 'q2', 'q3']);
+  });
+
+  it('queueStart 把自动替换口径与备份开关随启动交给后端固化', async () => {
+    const mk = (id: string, status: QueueEntry['status']): QueueEntry => ({
+      id, uid: id, name: id,
+      req: {
+        providerId: 'provA', model: 'm2', prompt: '脸', negativePrompt: '', size: '768x768',
+        n: 1, quality: null, seed: null,
+      },
+      status, images: [], error: '',
+    });
+    setQueue([mk('q1', 'queued'), mk('q2', 'queued'), mk('q3', 'success')]);
+    imageaiStore.queueAutoConfirm = true; // 全自动 = 收尾整批自动替换（后端执行）
+    await queueStart(); // 不勾选 = 跑全部排队条目；备份开关读替身 appStore.saveBackup = true
+    // 第四个参数是前端生成的批次关联 id：事件会原样带回，用于丢弃旧批事件
+    expect(api.startQueue).toHaveBeenCalledWith(undefined, true, true, expect.any(String));
+    const firstBatchId = imageaiStore.queueBatchId;
+    expect(firstBatchId).toBeTruthy();
+    // 运行中再改确认方式：只影响下一批（本批口径已随后端在启动那一刻固化）
+    imageaiStore.queueAutoConfirm = false;
+    await queueStart(['q1']);
+    expect(api.startQueue).toHaveBeenLastCalledWith(['q1'], false, true, expect.any(String));
+    expect(imageaiStore.queueBatchId).not.toBe(firstBatchId);
+  });
+
+  it('gen:queue:autoreplace 按批次 id 丢弃旧批事件，并驱动写入态/汇总', async () => {
+    const onError = vi.fn();
+    await initQueueListeners(onError); // 进程级订阅（幂等）：handler 已入 eventHandlers
+    await queueStart(); // 设定当前批次 id（事件关联的唯一判据）
+    const batchId = imageaiStore.queueBatchId!;
+    // 开始写盘：前端进入写入态（即使快照尚未刷新到 replacing，切档/保存也已被禁用）
+    eventHandlers.get('gen:queue:autoreplace:start')!({ payload: { batchId } });
+    expect(imageaiStore.queueAutoReplacing).toBe(true);
+    // 上一批迟到的汇总：必须丢弃，不能清掉本批写入态、也不能写进汇总行
+    eventHandlers.get('gen:queue:autoreplace')!({
+      payload: { batchId: 'stale-batch', summary: { total: 9, applied: 9, missed: 0, failed: 0 } },
+    });
+    expect(imageaiStore.queueAutoReplacing).toBe(true);
+    expect(imageaiStore.queueAutoReplace).toBeNull();
+    // 本批汇总：正常落库并退出写入态
+    eventHandlers.get('gen:queue:autoreplace')!({
+      payload: { batchId, summary: { total: 3, applied: 2, missed: 1, failed: 0 } },
+    });
+    expect(imageaiStore.queueAutoReplacing).toBe(false);
+    expect(imageaiStore.queueAutoReplace).toEqual({ total: 3, applied: 2, missed: 1, failed: 0 });
+    // 0 条可写：仍要退出写入态，但不展示 0/0 汇总行
+    eventHandlers.get('gen:queue:autoreplace:start')!({ payload: { batchId } });
+    eventHandlers.get('gen:queue:autoreplace')!({
+      payload: { batchId, summary: { total: 0, applied: 0, missed: 0, failed: 0 } },
+    });
+    expect(imageaiStore.queueAutoReplacing).toBe(false);
+    expect(imageaiStore.queueAutoReplace).toBeNull();
+    // 新一批开始：换 id 并收起上一轮汇总；旧 id 的事件不再被接受
+    const oldBatchId = batchId;
+    await queueStart();
+    expect(imageaiStore.queueBatchId).not.toBe(oldBatchId);
+    expect(imageaiStore.queueAutoReplace).toBeNull();
+    expect(imageaiStore.queueAutoReplacing).toBe(false);
+    eventHandlers.get('gen:queue:autoreplace')!({
+      payload: { batchId: oldBatchId, summary: { total: 3, applied: 3, missed: 0, failed: 0 } },
+    });
+    expect(imageaiStore.queueAutoReplace).toBeNull();
   });
 
   it('queueBadgeKey：已取消（failed+cancelled）与失败分开成两档', () => {
@@ -648,9 +734,22 @@ describe('数据源与保存并替换', () => {
     expect(imageaiStore.sourcePlayer).toBeNull();
   });
 
+  it('组装结果的 defaulted 落到 promptDefaults（默认值兜底提示），手改键入即收起', async () => {
+    // 后端把「用了模板默认值」的键单独报回：前端只做提示，不拦生成（旧实现会把它们当缺失）。
+    vi.mocked(api.previewPrompt).mockResolvedValueOnce({
+      text: '效力于职业联赛的前锋', missing: [], defaulted: ['career'],
+    });
+    await pickSource('u1', '甲');
+    expect(imageaiStore.promptDefaults).toEqual(['career']);
+    // 用户开始手改正文：提示与当前文本不再对应，收起（与 promptDirty 同一口径）
+    imageaiStore.promptDirty = true;
+    imageaiStore.promptDefaults = [];
+    expect(imageaiStore.promptDefaults).toEqual([]);
+  });
+
   it('generate with a source player rerolls via previewPrompt and writes the result back', async () => {
     await pickSource('u1', '甲');
-    vi.mocked(api.previewPrompt).mockResolvedValueOnce({ text: '甲的专属提示词', missing: [] });
+    vi.mocked(api.previewPrompt).mockResolvedValueOnce({ text: '甲的专属提示词', missing: [], defaulted: [] });
     await generate();
     expect(api.previewPrompt).toHaveBeenCalledWith('u1', 'tpl1');
     expect(api.renderPrompt).not.toHaveBeenCalled(); // 数据源模式不走手填渲染链
@@ -674,7 +773,7 @@ describe('数据源与保存并替换', () => {
     await pickSource('u1', '甲');
     imageaiStore.prompt = '我手改过的提示词';
     imageaiStore.promptDirty = true;
-    vi.mocked(api.previewPrompt).mockResolvedValueOnce({ text: '重掷后的新组合', missing: [] });
+    vi.mocked(api.previewPrompt).mockResolvedValueOnce({ text: '重掷后的新组合', missing: [], defaulted: [] });
     rerollPrompt();
     await new Promise((r) => setTimeout(r, 0));
     expect(api.previewPrompt).toHaveBeenCalledWith('u1', 'tpl1');
@@ -691,7 +790,7 @@ describe('数据源与保存并替换', () => {
 
   it('generate with a source player rejects when placeholders are missing', async () => {
     await pickSource('u1', '甲');
-    vi.mocked(api.previewPrompt).mockResolvedValueOnce({ text: '', missing: ['skinCode'] });
+    vi.mocked(api.previewPrompt).mockResolvedValueOnce({ text: '', missing: ['skinCode'], defaulted: [] });
     await expect(generate()).rejects.toThrow('占位符未填充：skinCode');
     expect(api.generateImage).not.toHaveBeenCalled(); // missing 不得原文送进 API
   });
@@ -704,7 +803,7 @@ describe('数据源与保存并替换', () => {
 
   it('buildQueueEntries rejects when a per-row preview reports missing placeholders', async () => {
     await pickSource('u0', '源');
-    vi.mocked(api.previewPrompt).mockResolvedValueOnce({ text: 'x', missing: ['skinCode'] });
+    vi.mocked(api.previewPrompt).mockResolvedValueOnce({ text: 'x', missing: ['skinCode'], defaulted: [] });
     await expect(buildQueueEntries([{ uid: 'u1', name: '甲' }])).rejects.toThrow(
       '占位符未填充：skinCode',
     );
@@ -989,7 +1088,7 @@ describe('画廊记录（A1：持久化 + 双闸门前端接线）', () => {
 
   it('generate 单张路径把数据源球员的 uid/name 带入请求', async () => {
     setSourcePlayer('u1', '甲');
-    vi.mocked(api.previewPrompt).mockResolvedValueOnce({ text: '甲的提示词', missing: [] });
+    vi.mocked(api.previewPrompt).mockResolvedValueOnce({ text: '甲的提示词', missing: [], defaulted: [] });
     vi.mocked(api.generateImage).mockResolvedValueOnce({ images: [] });
     await generate();
     const req = vi.mocked(api.generateImage).mock.calls[0][0];
@@ -1011,7 +1110,7 @@ describe('画廊记录（A1：持久化 + 双闸门前端接线）', () => {
   it('M1：请求携带当前模板 id（单张与队列、非硬编码）', async () => {
     imageaiStore.templateId = 'tpl-m1';
     setSourcePlayer('u1', '甲');
-    vi.mocked(api.previewPrompt).mockResolvedValueOnce({ text: 'x', missing: [] });
+    vi.mocked(api.previewPrompt).mockResolvedValueOnce({ text: 'x', missing: [], defaulted: [] });
     vi.mocked(api.generateImage).mockResolvedValueOnce({ images: [] });
     await generate();
     expect(vi.mocked(api.generateImage).mock.calls[0][0].templateId).toBe('tpl-m1');
@@ -1314,5 +1413,27 @@ describe('本次结果画廊：队列跑一张进一张、只收有字节的记�
     await saveAndReplace('zimg1', undefined, 'zu1', '甲');
     expect(api.saveAndReplace).toHaveBeenCalledWith('zimg1', 'zu1', true, undefined);
     expect(imageaiStore.sourcePlayer).toBeNull();
+  });
+});
+
+describe('unknownPlaceholders：未知占位符只提示、不阻断', () => {
+  it('已注册变量（含带默认值/空白写法）不报未知', () => {
+    expect(unknownPlaceholders('{{age|25}}岁的{{ skinCode | 健康 }}肤色')).toEqual([]);
+    expect(unknownPlaceholders('无占位符正文')).toEqual([]);
+  });
+
+  it('拼错的键即使带默认值也列出（去重、按首次出现顺序）', () => {
+    expect(unknownPlaceholders('{{skinCod|健康}}、{{skinCod|古铜}}、{{nmae|球员}}')).toEqual([
+      'skinCod',
+      'nmae',
+    ]);
+  });
+
+  it('解析口径与后端一致：首个 | 前为键；未闭合括号/空键不算', () => {
+    // 默认值里再出现 | 不影响取键
+    expect(unknownPlaceholders('{{hairColor|黑色|深色}}')).toEqual([]);
+    // 半成品括号按普通文本，不误报
+    expect(unknownPlaceholders('只有 {{foo 没有闭合')).toEqual([]);
+    expect(unknownPlaceholders('{{|默认}}')).toEqual([]);
   });
 });

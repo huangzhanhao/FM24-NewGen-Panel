@@ -39,14 +39,14 @@
   let sortDesc = $state(false);
 
   // 随机人筛选（仅拓展名单显示）：'yes' 仅随机人 / 'no' 仅真实球员 / 'any' 任意（默认）
-  // 默认「任意」保持名单自然顺序；.fm 全量名单前段是职员/真实球员（无 NewGAN 头像），
+  // 默认「任意」保持名单自然顺序；.fm 全量名单前段是职员/真实球员（无随机人头像），
   // 需要只看有头像的随机人时手动切「仅随机人」即可。
-  let newganFilter = $state<"any" | "yes" | "no">("any");
+  let newgenFilter = $state<"any" | "yes" | "no">("any");
 
   // 是否为拓展名单：跟随最近一次「扫描RTF」的识别结果（detailed=true 即拓展球员/职员名单）
   const isExtRoster = $derived(appStore.lastRtfScan?.detailed ?? false);
   // 生效筛选：非拓展名单（下拉被隐藏）时强制按「任意」，避免旧筛选残留在视图里
-  const newganQuery = $derived<"any" | "yes" | "no">(isExtRoster ? newganFilter : "any");
+  const newgenQuery = $derived<"any" | "yes" | "no">(isExtRoster ? newgenFilter : "any");
 
   // 可读态：与快照预览同款判据——只认 store 的「后端名单缓存被填上」单点标记 rosterReady
   // 置真有两处（扫描RTF 成功 / 替换成功）；切档、切组、换名单导致作用域变化时由 store 作废
@@ -64,18 +64,39 @@
     onReset: () => {
       sortKey = null; // 新名单也从自然顺序看起
       sortDesc = false;
-      newganFilter = "any"; // 随机人筛选也复位到「任意」，新名单保持自然顺序看起
+      newgenFilter = "any"; // 随机人筛选也复位到「任意」，新名单保持自然顺序看起
       resetRosterView(); // 视图过滤同样复位：新名单从「全部」看起
       extCols = false;
+      hasPlayer = false; // 混合名单判定随换代重算（按批累计，见上）
+      hasStaff = false;
       avatars.clear(); // 旧名单的头像路径与缩略图一并作废回收（新名单的图在装载 effect 里重取）
+    },
+    // 每批落地即累计类别：只扫新到的这一块，两类都命中后提前退出；不再对全量反复整表扫描
+    onBatchData: (batch) => {
+      if (batch === null) {
+        hasPlayer = false;
+        hasStaff = false;
+        return;
+      }
+      for (const r of batch) {
+        if (personKindGroup(r) === "player") hasPlayer = true;
+        else hasStaff = true;
+        if (hasPlayer && hasStaff) break;
+      }
     },
     select: (rows) => {
       let out = rows;
       const search = paged.search.trim();
+      // 【流式追加的零拷贝快路】搜索为空、随机人筛选与视图筛选都是「任意/全部」、未排序时，
+      // 直接把原数组交回去：每到一个 8192 行分块就复制十几万行没有意义，实测这是
+      // 「读取完成后前端仍卡十几秒」的主要来源。
+      if (!search && newgenQuery === "any" && appStore.rosterView === "all" && !sortKey) {
+        return rows;
+      }
       // 命中口径与单人替换卡共用 store 里的 filterPlayers（UID/姓名/国籍/俱乐部）
       if (search) out = filterPlayers(out, search);
-      if (isExtRoster && newganQuery !== "any") {
-        const want = newganQuery === "yes";
+      if (isExtRoster && newgenQuery !== "any") {
+        const want = newgenQuery === "yes";
         out = out.filter((r) => r.uid.startsWith("r-") === want);
       }
       // 球员/职员视图过滤：纯本地重算，不产生请求（切换只复位页码，不 bump rosterVersion）
@@ -105,10 +126,12 @@
     },
   });
 
-  // 混合名单判定：按当前缓存记录的人员类别（kind）派生，不按 formatCode——.fm 混合名单
+  // 混合名单判定：按缓存记录的人员类别（kind）派生，不按 formatCode——.fm 混合名单
   // 也是 extPlayer，只有两类记录都在场才渲染「球员/职员」视图切换（RTF 单格式名单自动隐藏）
-  const hasPlayer = $derived((paged.result ?? []).some((r) => personKindGroup(r) === "player"));
-  const hasStaff = $derived((paged.result ?? []).some((r) => personKindGroup(r) === "staff"));
+  // 【按批累计】不在 derived 里对全量 result 反复 some()：流式追加时每个分块都会重算，
+  // 十几万行 × 几十个分块 = 反复整表扫描（旧实现还会把每个对象惰性代理化），是读取卡顿的一大来源。
+  let hasPlayer = $state(false);
+  let hasStaff = $state(false);
   const mixedRoster = $derived(hasPlayer && hasStaff);
 
   // 第 15 列在混合名单下的局部口径（Q7）：表头随视图三态切换，单元格按行的人员类别取值；
@@ -149,7 +172,7 @@
   const hasGender = $derived(paged.view.items.some((r) => r.detailed?.gender));
 
   /** 随机人列的标签配色：中文名单值为「是/否」，英文名单兼容 Yes/No；其余值原样显示不着色 */
-  function newganCls(v: string) {
+  function newgenCls(v: string) {
     if (/否|no/i.test(v)) return "tag-no";
     if (/是|yes/i.test(v)) return "tag-yes";
     return "";
@@ -160,24 +183,28 @@
   // 【全选口径】表头全选作用于**全部筛选结果**（跨页）：勾选跟随球员，翻页不丢，因此全选必须覆盖
   // 所有筛选行而非仅当前页——否则用户点全选后翻到第 2 页发现没勾，体验割裂。
   // 「加入队列（N）」的 N 同样按全部筛选结果中已勾选数计，提交也只提交这些勾选行（跨页）。
-  const filteredUids = $derived(paged.filtered.map((r) => r.uid));
-  const selectedCount = $derived(
-    filteredUids.filter((uid) => imageaiStore.selectedInTable[uid]).length,
-  );
-  const allSelected = $derived(
-    filteredUids.length > 0 && filteredUids.every((uid) => imageaiStore.selectedInTable[uid]),
-  );
-  const someSelected = $derived(filteredUids.some((uid) => imageaiStore.selectedInTable[uid]));
+  // 【一次遍历出三个值】不再派生 filteredUids：搜索每提交一次就为十几万行建一份 uid 数组纯属浪费；
+  // 计数/全选/部分勾选同源，也不会出现「有勾选但全选未亮」的口径分叉。
+  // 【无勾选时短路】流式追加的每个分块都会重算本 derived；勾选是稀疏的，绝大多数时候一个都没选，
+  // 此时不必为全部过滤行逐个读 selectedInTable（十几万行 × 几十个分块是读取后卡顿的另一来源）。
+  const selectionStats = $derived.by(() => {
+    if (imageaiStore.selectedCount === 0) {
+      return { selected: 0, all: false, some: false };
+    }
+    const filtered = paged.filtered;
+    let selected = 0;
+    for (const r of filtered) if (imageaiStore.selectedInTable[r.uid]) selected += 1;
+    return { selected, all: filtered.length > 0 && selected === filtered.length, some: selected > 0 };
+  });
 
   /** 表头全选/取消：作用于全部筛选结果（跨页），而非仅当前页 */
   function onPageAll(v: boolean) {
-    toggleSelectPage(filteredUids, v);
+    toggleSelectPage(paged.filtered.map((r) => r.uid), v);
   }
   /** 把全部筛选结果中勾选的球员按工作台当前参数加入批量队列；成功后弹提示（条数） */
   async function onEnqueue() {
-    const uidSet = new Set(filteredUids);
     const rows = paged.filtered
-      .filter((r) => imageaiStore.selectedInTable[r.uid] && uidSet.has(r.uid))
+      .filter((r) => imageaiStore.selectedInTable[r.uid])
       .map((r) => ({ uid: r.uid, name: r.name }));
     if (rows.length === 0) return;
     try {
@@ -237,31 +264,37 @@
   {#if readable}
     <!-- 平铺 + 自然换行：放得下就同排（存档台一整排），放不下才换行；分页器自带贴右 -->
     <div class="table-toolbar">
-      <!-- 搜索框：外观由 app.css 的 .search 单点定义（与单人替换卡同款），命中口径见 store.filterPlayers -->
+      <!-- 搜索框：外观由 app.css 的 .search 单点定义（与单人替换卡同款），命中口径见 store.filterPlayers。
+           输入只改草稿（searchDraft），停顿 250ms / 回车 / 清空 / 失焦才提交给 paged.search 重算——
+           大名单上每按键整表过滤会明显掉帧，提交时机收敛在 pagedResource 单点。 -->
       <div class="search">
         <Icon name="search" />
         <input
           type="search"
           placeholder={t.table.searchPlaceholder}
-          bind:value={paged.search}
-          oninput={() => (paged.page = 0)}
+          bind:value={paged.searchDraft}
+          oninput={() => paged.commitSearch()}
+          onkeydown={(e) => {
+            if (e.key === "Enter") paged.commitSearch(true);
+          }}
+          onblur={() => paged.commitSearch(true)}
           aria-label={t.table.searchPlaceholder}
         />
       </div>
       <!-- 随机人筛选：仅拓展名单显示，默认「任意」 -->
       {#if isExtRoster}
-        <label class="newgan-filter">
-          <span class="muted small">{t.table.newganFilterLabel}</span>
-          <select bind:value={newganFilter} onchange={() => (paged.page = 0)} aria-label={t.table.newganFilterLabel}>
-            <option value="any">{t.table.newganAny}</option>
-            <option value="yes">{t.table.newganYes}</option>
-            <option value="no">{t.table.newganNo}</option>
+        <label class="newgen-filter">
+          <span class="muted small">{t.table.newgenFilterLabel}</span>
+          <select bind:value={newgenFilter} onchange={() => (paged.page = 0)} aria-label={t.table.newgenFilterLabel}>
+            <option value="any">{t.table.newgenAny}</option>
+            <option value="yes">{t.table.newgenYes}</option>
+            <option value="no">{t.table.newgenNo}</option>
           </select>
         </label>
       {/if}
       <!-- 球员/职员视图切换：仅混合名单（两类记录都在场）显示；切换只回第 1 页，不触发重取 -->
       {#if mixedRoster}
-        <label class="newgan-filter">
+        <label class="newgen-filter">
           <span class="muted small">{t.table.rosterViewLabel}</span>
           <select bind:value={appStore.rosterView} onchange={() => (paged.page = 0)} aria-label={t.table.rosterViewLabel}>
             <option value="all">{t.table.rosterViewAll}</option>
@@ -271,8 +304,8 @@
         </label>
       {/if}
       <!-- 加入队列：按全部筛选结果中勾选数计数（口径见脚本内注释），无勾选时禁用；排在随机人筛选右侧 -->
-      <button class="btn sm" disabled={selectedCount === 0} onclick={onEnqueue}>
-        {t.gen.queue.addBtn(selectedCount)}
+      <button class="btn sm" disabled={selectionStats.selected === 0} onclick={onEnqueue}>
+        {t.gen.queue.addBtn(selectionStats.selected)}
       </button>
       <!-- 拓展列开关（仅替换台窄栏 + 拓展名单显示）：打开补齐拓展字段列（共 18 列），
            收起只留基础字段列；基础字段列与勾选/头像/送生图不受开关影响 -->
@@ -337,8 +370,8 @@
               <input
                 type="checkbox"
                 aria-label={t.gen.queue.selectAllPlayersAria}
-                checked={allSelected}
-                indeterminate={someSelected && !allSelected}
+                checked={selectionStats.all}
+                indeterminate={selectionStats.some && !selectionStats.all}
                 onchange={(e) => onPageAll(e.currentTarget.checked)}
               />
             </th>
@@ -386,7 +419,7 @@
                  身高/俱乐部/所在地(偏好工作)/能力/潜力/R.C.A。基础字段列与勾选/头像/送生图恒显示 -->
             {#if hasDetailed && showExt}
               <th class="static c">{t.table.colSkin}</th>
-              <th class="static c">{t.table.colNewgan}</th>
+              <th class="static c">{t.table.colNewgen}</th>
               {#if hasGender}
                 <th class="static c">{t.table.colGender}</th>
               {/if}
@@ -436,8 +469,8 @@
                 {@const d = r.detailed}
                 <td class="c">{d?.skinCode || "—"}</td>
                 <td class="c">
-                  {#if d?.isNewgan}
-                    <span class={newganCls(d.isNewgan)}>{d.isNewgan}</span>
+                  {#if d?.isNewgen}
+                    <span class={newgenCls(d.isNewgen)}>{d.isNewgen}</span>
                   {:else}—{/if}
                 </td>
                 {#if hasGender}<td class="c">{d?.gender || "—"}</td>{/if}
@@ -470,13 +503,15 @@
   {:else}
     <div class="empty">
       <Icon name="search" stroke={1.8} />
-      <p>{paged.search ? t.table.noMatchHint : appStore.rosterView !== "all" ? t.table.rosterViewEmpty : t.table.emptyHint}</p>
+      <!-- 判据带上草稿：输入后到防抖生效前（<250ms）表格已按旧词无结果，此时说「没有匹配」才对得上屏幕；
+           只看已生效的 paged.search 会在这段时间显示「还没有名单」之类的空态文案。 -->
+      <p>{paged.search || paged.searchDraft.trim() ? t.table.noMatchHint : appStore.rosterView !== "all" ? t.table.rosterViewEmpty : t.table.emptyHint}</p>
     </div>
   {/if}
 </div>
 
 <style>
-  /* 注：.newgan-filter（随机人筛选）已收进 app.css 表格章节——名单/快照两表共用 */
+  /* 注：.newgen-filter（随机人筛选）已收进 app.css 表格章节——名单/快照两表共用 */
 
   /* ---- 列宽（auto 布局下为建议宽度，姓名/俱乐部/所在地会分吃剩余空间；总宽超出则横向滚动）----
      恒显示 10 列（勾选/UID/国籍/第二国籍/姓名/发色/肤色/族裔码/头像/送生图）建议宽合计 ≈598

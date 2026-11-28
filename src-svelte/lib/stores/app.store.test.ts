@@ -8,9 +8,9 @@ const { invoke, listen } = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() 
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 vi.mock('@tauri-apps/api/event', () => ({ listen }));
 
-import { appStore, applySnapshot, BAR_LINGER_MS, markRosterFilled, personKindGroup, refreshPackProbe, resetRosterView, rowFormatOf, runTask } from './app.svelte';
+import { appStore, applySnapshot, BAR_LINGER_MS, filterPlayers, markRosterFilled, matchPlayer, personKindGroup, refreshPackProbe, resetRosterView, rowFormatOf, runTask } from './app.svelte';
 import { t } from '../text';
-import type { AppSnapshot, IntegrityResult, PersonKind, PlayerRecord, RtfScanResult } from '../types';
+import type { AppSnapshot, DetailedInfo, IntegrityResult, PersonKind, PlayerRecord, RtfScanResult } from '../types';
 
 /** 两条进度通道的清空态（store 里这两个字段的形状一致）。 */
 const blank = { status: '', value: 0, current: 0, total: 0 };
@@ -117,7 +117,7 @@ describe('runTask', () => {
  *  改动这段、或改后端那个函数前先看这里。 */
 describe('applySnapshot', () => {
   const roster = (): RtfScanResult => ({
-    total: 3, newgan: 0, detailed: false, format: 'rtf', formatCode: 'basic', language: 'en',
+    total: 3, newgen: 0, detailed: false, format: 'rtf', formatCode: 'basic', language: 'en',
   });
 
   beforeEach(() => {
@@ -190,7 +190,7 @@ describe('名单双路径与视图切换', () => {
 
   it('markRosterFilled 置位三标记：rosterReady / lastRtfScan / rosterVersion；来源只由扫描写入', () => {
     const scan: RtfScanResult = {
-      total: 3, newgan: 0, detailed: true, format: '拓展名单', formatCode: 'extPlayer', language: 'en',
+      total: 3, newgen: 0, detailed: true, format: '拓展名单', formatCode: 'extPlayer', language: 'en',
     };
     markRosterFilled(scan, { kind: 'fm', path: 'X.fm' });
     expect(appStore.rosterReady).toBe(true);
@@ -210,7 +210,7 @@ describe('名单双路径与视图切换', () => {
 
   it('三种 rosterView 下全局 basedLabel 恒为 colBased（不随视图漂移）', () => {
     appStore.lastRtfScan = {
-      total: 1, newgan: 0, detailed: true, format: '拓展名单', formatCode: 'extPlayer', language: 'en',
+      total: 1, newgen: 0, detailed: true, format: '拓展名单', formatCode: 'extPlayer', language: 'en',
     };
     for (const v of ['all', 'player', 'staff'] as const) {
       appStore.rosterView = v;
@@ -241,7 +241,7 @@ describe('就绪判据与头像包探活', () => {
     standard: 2, status: 'complete', missing: [], extra: [], found: 14, expectedTotal: 14, ...over,
   });
   const scan = (total: number): RtfScanResult => ({
-    total, newgan: 0, detailed: true, format: '拓展名单', formatCode: 'extPlayer', language: 'en',
+    total, newgen: 0, detailed: true, format: '拓展名单', formatCode: 'extPlayer', language: 'en',
   });
 
   beforeEach(() => {
@@ -316,5 +316,46 @@ describe('就绪判据与头像包探活', () => {
     await pending;
     expect(appStore.packProbeGroup).toBe('C:/pack');
     expect(appStore.archiveReady).toBe(false);
+  });
+});
+
+describe('名单搜索口径（filterPlayers / matchPlayer）', () => {
+  const detailed = (club: string): DetailedInfo => ({
+    skinCode: '', avatar: '', isNewgen: '', club,
+    age: '', height: '', based: '', preferredJob: '',
+    ca: '', pa: '', rca: '', gender: '', extraFields: [],
+  });
+  const rec = (over: Partial<PlayerRecord> = {}): PlayerRecord => ({
+    uid: '1', primaryNat: '', secNat: '', name: '',
+    hairLength: '', hairColor: '', ethnicityCode: '', kind: 'playerMale',
+    ...over,
+  });
+  const rows = [
+    rec({ uid: 'r-2000472008', name: 'Pepe Sáenz', primaryNat: 'ESP' }),
+    rec({ uid: 'r-2000472009', name: 'John Smith', primaryNat: 'USA', detailed: detailed('Arsenal') }),
+    rec({ uid: 'r-2000472010', name: '张三', primaryNat: 'CHN' }),
+  ];
+
+  it('UID / 姓名 / 国籍 / 俱乐部任一命中，大小写不敏感', () => {
+    expect(filterPlayers(rows, '2000472008').map((r) => r.uid)).toEqual(['r-2000472008']);
+    expect(filterPlayers(rows, 'pepe').map((r) => r.uid)).toEqual(['r-2000472008']);
+    expect(filterPlayers(rows, 'USA').map((r) => r.uid)).toEqual(['r-2000472009']);
+    expect(filterPlayers(rows, 'arsenal').map((r) => r.uid)).toEqual(['r-2000472009']);
+    expect(filterPlayers(rows, '张').map((r) => r.uid)).toEqual(['r-2000472010']);
+    // 基础名单没有俱乐部：空串不参与匹配；空搜索原样返回（且是副本，排序不会改到源数组）。
+    expect(filterPlayers([rows[0]], 'arsenal')).toEqual([]);
+    const all = filterPlayers(rows, '   ');
+    expect(all).toEqual(rows);
+    expect(all).not.toBe(rows);
+  });
+
+  it('不跨字段拼出假命中（UID 尾 + 姓名头）', () => {
+    // 逐字段匹配时不会出现的组合：UID 以 20 结尾、姓名以 04 开头，拼起来才凑出 "2004"。
+    const r = rec({ uid: 'r-20', name: '04 号球员' });
+    expect(filterPlayers([r], '2004')).toEqual([]);
+    expect(matchPlayer(r, '2004')).toBe(false);
+    // 单字段内仍照常命中。
+    expect(filterPlayers([r], 'r-20')).toEqual([r]);
+    expect(matchPlayer(r, '04')).toBe(true);
   });
 });

@@ -15,7 +15,7 @@ import type { PlayerRecord, RtfScanResult } from '../types';
 
 /** 构造扫描摘要：测试只关心 formatCode，其余字段以 as 断言放宽。 */
 const roster = (formatCode: string): RtfScanResult =>
-  ({ total: 3, newgan: 0, detailed: formatCode !== 'basic', format: 'rtf', formatCode, language: 'en' } as RtfScanResult);
+  ({ total: 3, newgen: 0, detailed: formatCode !== 'basic', format: 'rtf', formatCode, language: 'en' } as RtfScanResult);
 /** 构造 detailed：测试只关心 based / preferredJob 两个字段的取舍。 */
 const detailed = (over: { preferredJob?: string; based?: string } = {}): PlayerRecord['detailed'] =>
   ({ preferredJob: '', based: '', ...over } as PlayerRecord['detailed']);

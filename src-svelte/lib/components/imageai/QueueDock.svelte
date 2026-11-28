@@ -255,8 +255,19 @@
       }
     }
     // 文案必须与实际提交条数一致：只跑勾选时说明剩下几条会留在队列里。
+    // 【全自动另用一套文案】全自动批次收尾会把成功的图写进 config.xml——这是一件会改头像包映射的事，
+    // 只说「产生费用」等于没让人知情就动了映射。文案同时带上「写入前备份」开关的状态：
+    // 那个开关在「替换执行」面板上，AI 台里看不到，用户在这里没法确认它当前是开是关。
+    const auto = imageaiStore.queueAutoConfirm; // 全自动 = 收尾自动替换（开关随启动交给后端固化，见 queueStart）
+    const backup = appStore.saveBackup;
     const rest = queuedCount - ids.length;
-    const text = rest > 0 ? t.gen.queue.startConfirmPicked(ids.length, rest) : t.gen.queue.startConfirm(ids.length);
+    const text = auto
+      ? rest > 0
+        ? t.gen.queue.startConfirmAutoPicked(ids.length, rest, backup)
+        : t.gen.queue.startConfirmAuto(ids.length, backup)
+      : rest > 0
+        ? t.gen.queue.startConfirmPicked(ids.length, rest)
+        : t.gen.queue.startConfirm(ids.length);
     if (!(await confirm(text, { title: t.dialog.info }))) return;
     try {
       // 收尾摘要的复位在 queueStart action 内（store 单点维护，组件不直写共享态）。
@@ -340,7 +351,8 @@
   <div class="toolbar">
     <button
       class="btn sm primary queue-start"
-      disabled={imageaiStore.queueRunning || startIds.length === 0}
+      disabled={imageaiStore.queueRunning || imageaiStore.queueAutoReplacing || appStore.busy || startIds.length === 0}
+      title={appStore.busy ? t.gen.queue.startBlockedBusy : undefined}
       onclick={onStart}
     >
       <Icon name="play" size={11} />
@@ -369,7 +381,8 @@
   <!-- 确认方式：两档全局分段控件（与「保留|覆写|生成」同款 .seg3）独占整行——
        工具栏 2×2 网格放不下第四档语义，混进去会让四个按钮都变窄。
        默认全自动＝点启动直接提交（原行为）；手动确认才要求逐条核对参数，日常批量不被打断。
-       运行中两档都禁用：此刻改确认语义对正在跑的这批没有意义，只会让界面自相矛盾。 -->
+       本批收尾后，「全自动」还会把成功出图按 UID 自动写入 config.xml；手动确认只生成、不替换。
+       运行中两档都禁用：此刻改语义对正在跑的这批没有意义，只会让界面自相矛盾。 -->
   <div class="mode-row">
     <div class="seg3" role="group" aria-label={t.gen.queue.confirmModeAria}>
       <button
@@ -390,6 +403,8 @@
     </div>
     {#if !imageaiStore.queueAutoConfirm}
       <p class="muted mode-hint">{t.gen.queue.confirmModeHintManual}</p>
+    {:else}
+      <p class="muted mode-hint">{t.gen.queue.confirmModeHintAuto}</p>
     {/if}
   </div>
 
@@ -410,6 +425,18 @@
     <div class="muted small finished-row">
       {t.gen.queue.finishedSummary(lastFinished.finished, lastFinished.failed, lastFinished.total)}
     </div>
+    <!-- 「全自动」批次的替换汇总：在 finished 之后由 gen:queue:autoreplace 写入（可为 null）。
+         收尾替换由后端整批一次写盘，这一行到达前可能有一小段「已生成、正在写入」的空窗。 -->
+    {#if imageaiStore.queueAutoReplace}
+      <div class="muted small finished-row">
+        {t.gen.queue.autoReplaceSummary(imageaiStore.queueAutoReplace.applied, imageaiStore.queueAutoReplace.total)}
+      </div>
+    {/if}
+  {/if}
+
+  <!-- 「全自动」收尾替换正在写盘（开始事件到汇总事件之间）：与后端写锁对应，期间不能切档/保存 -->
+  {#if imageaiStore.queueAutoReplacing}
+    <div class="muted small finished-row">{t.gen.queue.autoReplaceWriting}</div>
   {/if}
 
   <!-- 取消是协作式的：点完到真正收尾之间有真空期，这里明说「还在收尾」，

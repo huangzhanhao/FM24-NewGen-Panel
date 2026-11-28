@@ -35,7 +35,7 @@ const zhCN: HelpContent = {
             'macOS / Linux 使用 CI 构建产物。',
           ],
         },
-        { kind: 'note', text: '应用数据全部便携化：开发调试写在项目根 data\\，正式安装写在安装目录 data\\，不会写到 C 盘 AppData。' },
+        { kind: 'note', text: '应用数据位置随平台：开发调试写在项目根 data\\，正式安装写在各平台用户数据目录——Windows %APPDATA%\\com.fm24.newgenpanel、macOS ~/Library/Application Support/com.fm24.newgenpanel、Linux ~/.local/share/com.fm24.newgenpanel（日志抽屉「打开数据目录」按钮可直达）。卸载重装数据不丢。' },
         { kind: 'p', text: '从 v1 升级时，首次启动会把 v1 的 .user 目录复制到 v2 数据目录（只复制、不移动，v1 安装不受影响）。启动固定停在缺省档 No Profile，不会自动恢复上次激活的存档。' },
       ],
     },
@@ -195,7 +195,7 @@ const zhCN: HelpContent = {
         {
           kind: 'list',
           items: [
-            '确认方式分手动确认 / 全自动。手动模式需逐条点队列行核对参数并点「确认」，未全部确认不能启动；全自动直接启动。',
+            '确认方式分手动确认 / 全自动。手动模式需逐条点队列行核对参数并点「确认」，未全部确认不能启动；全自动直接启动，收尾后把本批成功的图按 UID 整批一次写入 config.xml（每名球员取第一张，档/组与备份开关随启动固化）。本档在当前头像包还没有存档快照时照样生成，只是收尾不写入（图片保存在头像包的 _generated 目录，日志会提示）；先做一次替换后即可自动写入。',
             '启动前会确认任务数与费用；可只跑勾选条目，其余留在队列。',
             '运行中可取消：未提交的立即停止，已提交的等本次请求返回并保留结果（会产生费用）。',
             '队列条目绑定入队时的「档 · 组」；队列运行中切档 / 切组 / 关联头像包 / 新建档会弹确认并取消未完成任务，空闲时的删除也会确认。',
@@ -220,14 +220,14 @@ const zhCN: HelpContent = {
         { kind: 'p', text: '底部状态栏常驻当前状态、迷你进度与最新一行日志；「日志」按钮出现红色角标表示有错误。点开日志抽屉可：' },
         {
           kind: 'list',
-          items: ['按级别筛选，或勾选「仅该级别」', '「打开日志文件」用系统默认程序打开 newgan.log', '「清空显示」只清当前显示，不回填'],
+          items: ['按级别筛选，或勾选「仅该级别」', '「打开日志文件」用系统默认程序打开 newgen-panel.log', '「清空显示」只清当前显示，不回填'],
         },
-        { kind: 'p', text: '日志文件按 10 MB × 3 份滚动，备份命名为 newgan_日期_时间.log。' },
+        { kind: 'p', text: '日志文件按 10 MB × 3 份滚动，备份命名为 newgen-panel_日期_时间.log。' },
         { kind: 'p', text: '写入 config.xml 前，如果「写入前备份」开启，会生成 config_backup_YYYYMMDD-HHMMSS.xml，每个头像包目录最多保留最近 5 份；覆盖档景快照前也会生成 <快照词干>_backup_...xml，每份快照最多保留最近 5 份。早期版本的 config备份_ 文件不会被计入或自动清理。' },
-        { kind: 'p', text: '正式安装后，运行数据都在安装目录 data\\：' },
+        { kind: 'p', text: '正式安装后，运行数据都在应用数据目录（路径随平台不同，日志抽屉「打开数据目录」可直达）；以下为目录结构示意（分隔符以 Windows 为例）：' },
         {
           kind: 'code',
-          text: '.user\\                  存档、组配置与映射快照\nimage_ai.json           AI 服务商与生图设置\nnationalities.json      国籍对照表用户副本\nprompts\\templates.json  提示词模板用户副本\nrules\\standard2.json    标准二规则用户副本\nrules\\standard3.json    标准三规则用户副本\n.imgtmp\\                AI 会话临时图片（启动清理）\n.imgtmp\\gallery.json    画廊记录（跨会话保留）\nwebview\\                WebView2 数据\nnewgan.log              运行日志',
+          text: '.user\\                  存档、组配置与映射快照\nimage_ai.json           AI 服务商与生图设置\nnationalities.json      国籍对照表用户副本\nprompts\\templates.json  提示词模板用户副本\nrules\\standard2.json    标准二规则用户副本\nrules\\standard3.json    标准三规则用户副本\n.imgtmp\\                AI 会话临时图片（启动清理）\n.imgtmp\\gallery.json    画廊记录（跨会话保留）\nwebview\\                WebView 数据\nnewgen-panel.log        运行日志',
         },
         { kind: 'note', text: '只读映射表与标准规则出厂默认编译期嵌入二进制；首次启动会导出用户副本，删除用户副本后重启会重新导出。' },
       ],
@@ -411,14 +411,14 @@ const zhCN: HelpContent = {
       id: 'faq-ai-queue',
       title: '批量生成队列怎么用？',
       blocks: [
-        { kind: 'p', text: '在名单预览勾选当前页球员 → 点「加入队列（N）」；AI 台底部队列坞常驻，顶栏 ③ 显示数量角标。确认方式分手动确认 / 全自动：手动模式需逐条核对参数并点「确认」，未全部确认不能启动；全自动直接启动。可只跑勾选条目，其余留在队列；运行中可取消（未提交立即停止，已提交等返回并计费）；失败条目可重试，错误会按类别给出处置建议。' },
+        { kind: 'p', text: '在名单预览勾选当前页球员 → 点「加入队列（N）」；AI 台底部队列坞常驻，顶栏 ③ 显示数量角标。确认方式分手动确认 / 全自动：手动模式需逐条核对参数并点「确认」，未全部确认不能启动；全自动直接启动，收尾后把本批成功的图按 UID 整批一次写入 config.xml（每名球员取第一张）。可只跑勾选条目，其余留在队列；运行中可取消（未提交立即停止，已提交等返回并计费）；失败条目可重试，错误会按类别给出处置建议。' },
       ],
     },
     {
       id: 'faq-log',
       title: '出问题怎么反馈？日志在哪？',
       blocks: [
-        { kind: 'p', text: '点状态栏「日志」打开抽屉，把级别选到 DEBUG 复现一次，点「打开日志文件」直接打开 newgan.log（正式安装位于 <安装目录>\\data\\newgan.log）。反馈问题时请附日志与复现步骤。' },
+        { kind: 'p', text: '点状态栏「日志」打开抽屉，把级别选到 DEBUG 复现一次，点「打开日志文件」直接打开 newgen-panel.log（它位于应用数据目录，点「打开数据目录」可直达该目录）。反馈问题时请附日志与复现步骤。' },
       ],
     },
     {
@@ -432,7 +432,7 @@ const zhCN: HelpContent = {
       id: 'faq-data',
       title: '数据能迁移吗？v1 怎么升级？',
       blocks: [
-        { kind: 'p', text: 'v2 首次启动自动迁移：按顺序查找 v1 便携模式 <v2安装目录>\\data\\.user → v1 标准模式 %LOCALAPPDATA%\\NewGAN Manager\\.user，找到即整目录复制到 v2 的 data\\.user，Profile、组、RTF 设置、映射快照全部保留。迁移是复制不是移动，v1 不受影响、可回退。config.xml 生成规则逐字节兼容。' },
+        { kind: 'p', text: 'v2 首次启动自动迁移：按顺序查找 v1 便携模式（v1 程序目录的 data\\.user）→ v1 标准模式 %LOCALAPPDATA%\\NewGAN Manager\\.user，找到即把 .user 整目录复制到 v2 应用数据目录，Profile、组、RTF 设置、映射快照全部保留；同一数据目录下的 AI 服务商配置（含机器绑定的 Key 密文）、国籍表、提示词模板、标准规则与画廊记录也一并复制（逐项只在目标缺失时补，不覆盖你新建的配置）。会话临时图与浏览器缓存不迁移。迁移是复制不是移动，v1 不受影响、可回退。config.xml 生成规则逐字节兼容。' },
       ],
     },
   ],
@@ -454,7 +454,7 @@ const zhTW: HelpContent = {
             'macOS / Linux 使用 CI 建置產物。',
           ],
         },
-        { kind: 'note', text: '應用資料全部可攜化：開發除錯寫在專案根 data\\，正式安裝寫在安裝目錄 data\\，不會寫到 C 槽 AppData。' },
+        { kind: 'note', text: '應用資料位置隨平台：開發除錯寫在專案根 data\\，正式安裝寫在各平台使用者資料目錄——Windows %APPDATA%\\com.fm24.newgenpanel、macOS ~/Library/Application Support/com.fm24.newgenpanel、Linux ~/.local/share/com.fm24.newgenpanel（日誌抽屜「開啟資料目錄」按鈕可直達）。解除安裝重灌資料不丟。' },
         { kind: 'p', text: '從 v1 升級時，首次啟動會把 v1 的 .user 目錄複製到 v2 資料目錄（只複製、不移動，v1 安裝不受影響）。啟動固定停在缺省檔 No Profile，不會自動恢復上次啟用的存檔。' },
       ],
     },
@@ -614,7 +614,7 @@ const zhTW: HelpContent = {
         {
           kind: 'list',
           items: [
-            '確認方式分手動確認 / 全自動。手動模式需逐筆點佇列列核對參數並點「確認」，未全部確認不能啟動；全自動直接啟動。',
+            '確認方式分手動確認 / 全自動。手動模式需逐筆點佇列列核對參數並點「確認」，未全部確認不能啟動；全自動直接啟動，收尾後把本批成功的圖按 UID 整批一次寫入 config.xml（每名球員取第一張，檔/組與備份開關隨啟動固化）。本檔在當前頭像包還沒有存檔快照時照樣生成，只是收尾不寫入（圖片保存在頭像包的 _generated 目錄，日誌會提示）；先做一次替換後即可自動寫入。',
             '啟動前會確認任務數與費用；可只跑勾選項目，其餘留在佇列。',
             '執行中可取消：未提交的立即停止，已提交的等本次請求返回並保留結果（會產生費用）。',
             '佇列項目綁定入佇列時的「檔 · 組」；佇列執行中切檔 / 切組 / 關聯頭像包 / 新建檔會彈確認並取消未完成任務，閒置時的刪除也會確認。',
@@ -639,14 +639,14 @@ const zhTW: HelpContent = {
         { kind: 'p', text: '底部狀態列常駐目前狀態、迷你進度與最新一列日誌；「日誌」按鈕出現紅色角標表示有錯誤。點開日誌抽屜可：' },
         {
           kind: 'list',
-          items: ['按層級篩選，或勾選「僅該層級」', '「開啟日誌檔案」用系統預設程式開啟 newgan.log', '「清空顯示」只清目前顯示，不回填'],
+          items: ['按層級篩選，或勾選「僅該層級」', '「開啟日誌檔案」用系統預設程式開啟 newgen-panel.log', '「清空顯示」只清目前顯示，不回填'],
         },
-        { kind: 'p', text: '日誌檔案按 10 MB × 3 份輪替，備份命名為 newgan_日期_時間.log。' },
+        { kind: 'p', text: '日誌檔案按 10 MB × 3 份輪替，備份命名為 newgen-panel_日期_時間.log。' },
         { kind: 'p', text: '寫入 config.xml 前，如果「寫入前備份」開啟，會生成 config_backup_YYYYMMDD-HHMMSS.xml，每個頭像包目錄最多保留最近 5 份；覆寫檔景快照前也會生成 <快照主檔名>_backup_...xml，每份快照最多保留最近 5 份。早期版本的 config備份_ 檔案不會被計入或自動清理。' },
-        { kind: 'p', text: '正式安裝後，執行資料都在安裝目錄 data\\：' },
+        { kind: 'p', text: '正式安裝後，執行資料都在應用資料目錄（路徑隨平台不同，日誌抽屜「開啟資料目錄」可直達）；以下為目錄結構示意（分隔符以 Windows 為例）：' },
         {
           kind: 'code',
-          text: '.user\\                  存檔、組設定與對應快照\nimage_ai.json           AI 服務商與生圖設定\nnationalities.json      國籍對照表使用者副本\nprompts\\templates.json  提示詞模板使用者副本\nrules\\standard2.json    標準二規則使用者副本\nrules\\standard3.json    標準三規則使用者副本\n.imgtmp\\                AI 工作階段暫存圖片（啟動清理）\n.imgtmp\\gallery.json    畫廊記錄（跨工作階段保留）\nwebview\\                WebView2 資料\nnewgan.log              執行日誌',
+          text: '.user\\                  存檔、組設定與對應快照\nimage_ai.json           AI 服務商與生圖設定\nnationalities.json      國籍對照表使用者副本\nprompts\\templates.json  提示詞模板使用者副本\nrules\\standard2.json    標準二規則使用者副本\nrules\\standard3.json    標準三規則使用者副本\n.imgtmp\\                AI 工作階段暫存圖片（啟動清理）\n.imgtmp\\gallery.json    畫廊記錄（跨工作階段保留）\nwebview\\                WebView 資料\nnewgen-panel.log        執行日誌',
         },
         { kind: 'note', text: '唯讀對應表與標準規則出廠預設編譯期嵌入二進位；首次啟動會匯出使用者副本，刪除使用者副本後重啟會重新匯出。' },
       ],
@@ -830,14 +830,14 @@ const zhTW: HelpContent = {
       id: 'faq-ai-queue',
       title: '批次生成佇列怎麼用？',
       blocks: [
-        { kind: 'p', text: '在名單預覽勾選目前頁球員 → 點「加入佇列（N）」；AI 台底部佇列塢常駐，頂欄 ③ 顯示數量角標。確認方式分手動確認 / 全自動：手動模式需逐筆核對參數並點「確認」，未全部確認不能啟動；全自動直接啟動。可只跑勾選項目，其餘留在佇列；執行中可取消（未提交立即停止，已提交等返回並計費）；失敗項目可重試，錯誤會按類別給出處置建議。' },
+        { kind: 'p', text: '在名單預覽勾選目前頁球員 → 點「加入佇列（N）」；AI 台底部佇列塢常駐，頂欄 ③ 顯示數量角標。確認方式分手動確認 / 全自動：手動模式需逐筆核對參數並點「確認」，未全部確認不能啟動；全自動直接啟動，收尾後把本批成功的圖按 UID 整批一次寫入 config.xml（每名球員取第一張）。可只跑勾選項目，其餘留在佇列；執行中可取消（未提交立即停止，已提交等返回並計費）；失敗項目可重試，錯誤會按類別給出處置建議。' },
       ],
     },
     {
       id: 'faq-log',
       title: '出問題怎麼回報？日誌在哪？',
       blocks: [
-        { kind: 'p', text: '點狀態列「日誌」開啟抽屜，把層級選到 DEBUG 重現一次，點「開啟日誌檔案」直接開啟 newgan.log（正式安裝位於 <安裝目錄>\\data\\newgan.log）。回報問題時請附日誌與重現步驟。' },
+        { kind: 'p', text: '點狀態列「日誌」開啟抽屜，把層級選到 DEBUG 重現一次，點「開啟日誌檔案」直接開啟 newgen-panel.log（它位於應用資料目錄，點「開啟資料目錄」可直達該目錄）。回報問題時請附日誌與重現步驟。' },
       ],
     },
     {
@@ -851,7 +851,7 @@ const zhTW: HelpContent = {
       id: 'faq-data',
       title: '資料能移轉嗎？v1 怎麼升級？',
       blocks: [
-        { kind: 'p', text: 'v2 首次啟動自動移轉：按順序查找 v1 可攜模式 <v2安裝目錄>\\data\\.user → v1 標準模式 %LOCALAPPDATA%\\NewGAN Manager\\.user，找到即整目錄複製到 v2 的 data\\.user，Profile、組、RTF 設定、對應快照全部保留。移轉是複製不是移動，v1 不受影響、可回退。config.xml 生成規則逐位元組相容。' },
+        { kind: 'p', text: 'v2 首次啟動自動移轉：按順序查找 v1 可攜模式（v1 程式目錄的 data\\.user）→ v1 標準模式 %LOCALAPPDATA%\\NewGAN Manager\\.user，找到即把 .user 整目錄複製到 v2 應用資料目錄，Profile、組、RTF 設定、對應快照全部保留；同一資料目錄下的 AI 服務商設定（含機器綁定的 Key 密文）、國籍表、提示詞模板、標準規則與畫廊記錄也一併複製（逐項只在目標缺失時補，不覆寫你新建的設定）。工作階段暫存圖與瀏覽器快取不移轉。移轉是複製不是移動，v1 不受影響、可回退。config.xml 生成規則逐位元組相容。' },
       ],
     },
   ],
@@ -873,7 +873,7 @@ const en: HelpContent = {
             'macOS and Linux builds come from CI artifacts.',
           ],
         },
-        { kind: 'note', text: 'All app data is portable: development uses data\\ under the project root, and an installed build uses data\\ under its install folder. Nothing is written to AppData on the system drive.' },
+        { kind: 'note', text: 'App data location follows the platform: development uses data\\ under the project root, installed builds use the platform user data folder — Windows %APPDATA%\\com.fm24.newgenpanel, macOS ~/Library/Application Support/com.fm24.newgenpanel, Linux ~/.local/share/com.fm24.newgenpanel (the Open data folder button in the log drawer jumps there). Uninstalling and reinstalling keeps your data.' },
         { kind: 'p', text: 'When upgrading from v1, the first launch copies the v1 .user folder into the v2 data folder (copy only, no move, so v1 keeps working). Launch always starts at the No Profile slot and never auto-restores the last active profile.' },
       ],
     },
@@ -1033,7 +1033,7 @@ const en: HelpContent = {
         {
           kind: 'list',
           items: [
-            'Confirmation is Manual or Automatic. Manual requires checking each queue row and clicking Confirm; the run cannot start until all are confirmed. Automatic starts directly.',
+            'Confirmation is Manual or Automatic. Manual requires checking each queue row and clicking Confirm; the run cannot start until all are confirmed. Automatic starts directly and, once the run finishes, writes the batch\'s successful images into config.xml by UID in one pass (first image per player; the profile, group, and backup switch are fixed at start). If this profile has no snapshot in the current facepack yet, generation still runs — the images are only skipped at the write step (they stay in the facepack\'s _generated folder and the log says so); run one replace first and later batches write automatically.',
             'Before starting, the app confirms the job count and cost. You can run only checked rows and leave the rest queued.',
             'A running queue can be cancelled: unsubmitted jobs stop immediately, submitted ones finish and keep their results (and still cost money).',
             'Queue rows bind the profile · group at enqueue time. Switching profile or group, linking a pack, or creating a profile while running asks for confirmation and cancels unfinished jobs. Deleting while idle also asks.',
@@ -1058,14 +1058,14 @@ const en: HelpContent = {
         { kind: 'p', text: 'The status bar shows the current state, mini progress, and latest log line. A red badge on Logs means errors are present. The log drawer lets you:' },
         {
           kind: 'list',
-          items: ['Filter by level or show that level only', 'Open newgan.log with the system default app', 'Clear the display without backfilling'],
+          items: ['Filter by level or show that level only', 'Open newgen-panel.log with the system default app', 'Clear the display without backfilling'],
         },
-        { kind: 'p', text: 'Logs roll at 10 MB × 3 files, with backups named newgan_date_time.log.' },
+        { kind: 'p', text: 'Logs roll at 10 MB × 3 files, with backups named newgen-panel_date_time.log.' },
         { kind: 'p', text: 'Before writing config.xml, with Back up before writing enabled, the app creates config_backup_YYYYMMDD-HHMMSS.xml and keeps the latest 5 per pack folder. Snapshot overwrites also create <stem>_backup_...xml and keep the latest 5 per snapshot. Legacy config备份_ files are neither counted nor cleaned automatically.' },
-        { kind: 'p', text: 'In an installed build all runtime data lives under data\\ in the install folder:' },
+        { kind: 'p', text: 'In an installed build all runtime data lives in the app data folder (platform-dependent; use Open data folder in the log drawer to get there). The tree below uses Windows separators for illustration:' },
         {
           kind: 'code',
-          text: '.user\\                  profiles, group configs, mapping snapshots\nimage_ai.json           AI provider and generation settings\nnationalities.json      user copy of the nationality table\nprompts\\templates.json  user copy of prompt templates\nrules\\standard2.json    user copy of standard 2 rules\nrules\\standard3.json    user copy of standard 3 rules\n.imgtmp\\                AI session images (cleared at launch)\n.imgtmp\\gallery.json    gallery records (kept across sessions)\nwebview\\                WebView2 data\nnewgan.log              runtime log',
+          text: '.user\\                  profiles, group configs, mapping snapshots\nimage_ai.json           AI provider and generation settings\nnationalities.json      user copy of the nationality table\nprompts\\templates.json  user copy of prompt templates\nrules\\standard2.json    user copy of standard 2 rules\nrules\\standard3.json    user copy of standard 3 rules\n.imgtmp\\                AI session images (cleared at launch)\n.imgtmp\\gallery.json    gallery records (kept across sessions)\nwebview\\                WebView data\nnewgen-panel.log        runtime log',
         },
         { kind: 'note', text: 'Read-only mapping tables and standard rules are embedded in the binary at build time. User copies are exported on first launch, and deleting them re-exports the defaults on the next start.' },
       ],
@@ -1249,14 +1249,14 @@ const en: HelpContent = {
       id: 'faq-ai-queue',
       title: 'How does the batch generation queue work?',
       blocks: [
-        { kind: 'p', text: 'Select current-page players in the roster and click Add to Queue (N). The queue dock stays at the bottom of the AI bench, and top bar ③ shows the count. Confirmation is Manual or Automatic: Manual requires checking each row and clicking Confirm, and the run cannot start until all are confirmed; Automatic starts immediately. You can run only checked rows. Cancel stops unsubmitted jobs at once and lets submitted ones finish and bill. Failed rows can be retried, with error guidance by category.' },
+        { kind: 'p', text: 'Select current-page players in the roster and click Add to Queue (N). The queue dock stays at the bottom of the AI bench, and top bar ③ shows the count. Confirmation is Manual or Automatic: Manual requires checking each row and clicking Confirm, and the run cannot start until all are confirmed; Automatic starts immediately and, once the run finishes, writes the batch\'s successful images into config.xml by UID in one pass (first image per player). You can run only checked rows. Cancel stops unsubmitted jobs at once and lets submitted ones finish and bill. Failed rows can be retried, with error guidance by category.' },
       ],
     },
     {
       id: 'faq-log',
       title: 'How do I report a problem? Where are the logs?',
       blocks: [
-        { kind: 'p', text: 'Click Logs in the status bar, set the level to DEBUG, reproduce the issue, then click Open Log File to open newgan.log (installed builds use <install folder>\\data\\newgan.log). Include the log and reproduction steps when reporting.' },
+        { kind: 'p', text: 'Click Logs in the status bar, set the level to DEBUG, reproduce the issue, then click Open log file to open newgen-panel.log (it lives in the app data folder; Open data folder jumps there). Include the log and reproduction steps when reporting.' },
       ],
     },
     {
@@ -1270,7 +1270,7 @@ const en: HelpContent = {
       id: 'faq-data',
       title: 'Can I migrate data? How do I upgrade from v1?',
       blocks: [
-        { kind: 'p', text: 'v2 migrates on first launch: it checks the v1 portable path <v2 install>\\data\\.user, then the v1 standard path %LOCALAPPDATA%\\NewGAN Manager\\.user. If found, the whole folder is copied into v2 data\\.user, keeping profiles, groups, RTF settings, and mapping snapshots. This is a copy, not a move, so v1 still works and you can roll back. config.xml output stays byte-compatible.' },
+        { kind: 'p', text: 'v2 migrates on first launch: it checks the v1 portable path (data\\.user next to the v1 program), then the v1 standard path %LOCALAPPDATA%\\NewGAN Manager\\.user. If found, the whole folder is copied into the v2 app data folder as .user, keeping profiles, groups, RTF settings, and mapping snapshots. The AI provider config (including the machine-bound encrypted keys), nationality table, prompt templates, standard rules, and gallery records in the same folder are copied too — each item only when the destination is missing, so your own settings are never overwritten. Session temp images and the browser cache are not migrated. This is a copy, not a move, so v1 still works and you can roll back. config.xml output stays byte-compatible.' },
       ],
     },
   ],

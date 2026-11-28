@@ -6,7 +6,7 @@
 
 /** 拓展名单才有的额外信息（对应 Rust DetailedInfo），承载第 8-18 列及用户自定义列全部原文。 */
 export interface DetailedInfo {
-  skinCode: string; avatar: string; isNewgan: string; club: string;
+  skinCode: string; avatar: string; isNewgen: string; club: string;
   age: string; height: string;
   based: string;        // 所在地/俱乐部赛事级别（仅拓展球员）
   preferredJob: string; // 偏好工作（仅拓展职员）
@@ -57,7 +57,7 @@ export type RtfFormatCode = 'basic' | 'extPlayer' | 'extStaff';
 
 /** 「扫描RTF」返回摘要（对应 Rust 的 RtfScanResult）。 */
 export interface RtfScanResult {
-  total: number; newgan: number; detailed: boolean; format: string;
+  total: number; newgen: number; detailed: boolean; format: string;
   formatCode: RtfFormatCode; language: string;
 }
 
@@ -90,7 +90,7 @@ export interface TaskProgressPayload { status: string; value: number; current: n
  *  名单来源不在参数里：替换只消费「运行游戏读取 / 扫描.fm存档 / 扫描RTF」填好的球员职员缓存。 */
 export interface ReplaceArgs {
   mode: 'Preserve' | 'Overwrite' | 'Generate';
-  filterNewgan: boolean; allowDuplicates: boolean; saveBackup: boolean; allowBlank: boolean;
+  filterNewgen: boolean; allowDuplicates: boolean; saveBackup: boolean; allowBlank: boolean;
 }
 
 /** 「发起前预检」返回（对应 Rust 的 PreflightResult）：是否需要先弹确认，以及本档档景现有条数。 */
@@ -271,7 +271,13 @@ export interface GenRequest {
 }
 
 /** render_prompt 的返回：渲染后文本 + 无值且无默认值的占位符键名。 */
-export interface RenderOutcome { text: string; missing: string[]; }
+export interface RenderOutcome {
+  text: string;
+  /** 既无变量值又无默认值：拦下生成，要求手工补全。 */
+  missing: string[];
+  /** 用了模板默认值兜底的键：不拦生成，只作低强度提示（这些说法不是名单里的事实）。 */
+  defaulted: string[];
+}
 
 export interface GenImage { id: string; path: string; bytes: number; }
 
@@ -374,3 +380,15 @@ export interface QueueProgress { status: 'running' | 'success' | 'failed'; curre
 
 /** 收尾事件 gen:queue:finished 的载荷；failed 含「已取消」条目。 */
 export interface QueueFinished { finished: number; failed: number; total: number; }
+
+/** 「全自动」批次收尾自动替换的汇总（事件 gen:queue:autoreplace，对应 Rust AutoReplaceSummary）。
+ *  total = 本批成功出图、参与替换的条目数；applied = 映射已写入 config.xml 的条数；
+ *  missed = 图片已落盘但映射未写入；failed = 图片落盘阶段就失败（临时图缺失/复制失败等）。 */
+export interface AutoReplaceSummary { total: number; applied: number; missed: number; failed: number; }
+
+/** 「开始写 config.xml」事件载荷：前端用 batchId 丢弃上一批迟到的开始/汇总事件。 */
+export interface AutoReplaceStart { batchId: string; }
+
+/** 收尾替换汇总事件载荷：batchId + 独立成块的 summary。
+ *  summary 单独一层而非平铺：汇总字段演化不会自动改到事件协议（见后端 AutoReplaceEventPayload）。 */
+export interface AutoReplaceEvent { batchId: string; summary: AutoReplaceSummary; }

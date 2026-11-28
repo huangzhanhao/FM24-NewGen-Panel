@@ -12,9 +12,8 @@ import type {
   QueueEntry, RenderOutcome, ReplaceArgs, RtfScanResult, SnapshotEntry, SnapshotInfo,
 } from '../types'; // 仅导入类型，编译后完全抹去（不产生运行时代码）
 
-// 名单分块传输的块大小（与 UI 每页行数无关；后端夹 1..=65536）。8192 是渐进渲染实测的
-// 最优档：单批 8k 行写代理的长任务 ~190ms（32768 档 ~317ms 超阈），首批更小也更快出首屏
-// （数据见 docs/fm存档名单读取-T04G实测记录.md）。
+// 名单分块传输的块大小（与 UI 每页行数无关；后端夹 1..=65536）。8192 让首批尽快出首屏、
+// 单条 IPC 载荷保持在 MB 级；分块只负责「不阻塞」，前端已不再把每批写进响应式代理。
 // 导出给测试引用，避免换档时测试断言跟着硬编码值漂移。
 export const PLAYERS_CHUNK_LIMIT = 8192;
 
@@ -170,7 +169,11 @@ export const api = {
   removeFromQueue: (ids: string[]) => invoke<QueueEntry[]>('remove_from_queue', { ids }),
   // 启动批量生成队列。
   // ids 为「本次要跑的条目」；不传 = 全部排队条目（null 走后端 None 分支）。
-  startQueue: (ids?: string[]) => invoke<void>('start_queue', { ids: ids ?? null }),
+  // autoReplace = 「全自动」批次的收尾自动替换：后端在启动这一刻固化作用域（档/组）与备份开关，
+  // 收尾后整批一次写盘（不再逐张走 saveAndReplace），结果经 gen:queue:autoreplace 汇总推送。
+  // batchId = 前端生成的批次关联 id：事件原样带回，前端据此丢弃上一批迟到的事件。
+  startQueue: (ids?: string[], autoReplace = false, saveBackup = false, batchId?: string) =>
+    invoke<void>('start_queue', { ids: ids ?? null, autoReplace, saveBackup, batchId: batchId ?? null }),
   // 手动确认后写回条目参数（后端只改排队中的条目，非排队/不存在的 id 原样跳过），返回全量队列。
   // 参数非法时后端整批拒绝并回 Err（队列不变），由调用方内联展示。
   updateQueueEntries: (entries: { id: string; req: GenRequest }[]) => invoke<QueueEntry[]>('update_queue_entries', { entries }),

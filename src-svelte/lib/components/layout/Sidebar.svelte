@@ -1,6 +1,6 @@
 <!-- Sidebar · 左侧边栏：管理存档（Profile）与头像包（组），新建/切换/删除存档、关联/选择/删除组，底部外部链接与语言切换 -->
 <script lang="ts">
-  import { open, ask } from "@tauri-apps/plugin-dialog"; // open=选目录；ask=确认框
+  import { open, ask, message } from "@tauri-apps/plugin-dialog"; // open=选目录；ask=确认框；message=写档中的拦截提示
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { api } from "../../services/api";
   import { showError } from "../../ui/dialog";
@@ -93,11 +93,18 @@
     title?: string;
     askWhenIdle?: boolean;
   } = {}): Promise<boolean> {
-    const message = opts.message ?? t.sidebar.queueScopeConfirm;
+    // 后端正在写 config.xml/快照（批量替换或「全自动」收尾替换）：任何切档/切组/关联都会
+    // 与写盘串档。后端同样持锁拒绝，这里提前给出可读提示，不让人点了没反应。
+    // queueAutoReplacing 覆盖事件刚发出、快照尚未刷新到 replacing 的空窗。
+    if (appStore.busy || imageaiStore.queueAutoReplacing) {
+      await message(t.sidebar.scopeBusy, { title: t.dialog.warning });
+      return false;
+    }
+    const body = opts.message ?? t.sidebar.queueScopeConfirm;
     const title = opts.title ?? t.sidebar.queueScopeTitle;
     const running = imageaiStore.queueRunning;
     if (!running && !opts.askWhenIdle) return true; // 空闲的切换类操作：不打扰
-    const ok = await ask(message + (running ? t.sidebar.queueScopeAppend : ""), {
+    const ok = await ask(body + (running ? t.sidebar.queueScopeAppend : ""), {
       title,
       ...(running ? { kind: "warning" as const } : {}),
     });

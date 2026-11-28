@@ -34,8 +34,13 @@
     let unlistenClose: (() => void) | undefined;
     void getCurrentWindow()
       .onCloseRequested(async () => {
-        const help = await WebviewWindow.getByLabel("help");
-        await help?.close();
+        // 此 handler 之后的默认销毁动作由 Tauri 前端 API 执行，这里抛错会把它一并跳过。
+        try {
+          const help = await WebviewWindow.getByLabel("help");
+          await help?.close();
+        } catch (e) {
+          console.warn("关闭帮助窗口失败，继续关闭主窗口", e);
+        }
       })
       .then((un) => (unlistenClose = un));
     return () => unlistenClose?.();

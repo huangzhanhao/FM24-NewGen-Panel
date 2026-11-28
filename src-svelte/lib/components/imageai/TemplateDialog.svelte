@@ -3,7 +3,7 @@
   import { tick } from "svelte";
   import { confirm } from "@tauri-apps/plugin-dialog";
   import { tip } from "../../stores/app.svelte";
-  import { deleteTemplate, imageaiStore, saveTemplate, VARIABLE_HINTS } from "../../stores/imageai.svelte";
+  import { deleteTemplate, imageaiStore, saveTemplate, unknownPlaceholders, VARIABLE_HINTS } from "../../stores/imageai.svelte";
   import { showError } from "../../ui/dialog";
   import { t } from "../../text";
   import type { PromptTemplate } from "../../types";
@@ -14,6 +14,8 @@
   // 正文 textarea 引用 + 是否已聚焦过：聚焦过就在光标选区插入占位符，从未聚焦则追加末尾
   let bodyEl = $state<HTMLTextAreaElement | null>(null);
   let bodyFocused = $state(false);
+  // 未知占位符（多半是拼写错误）：只提示、不阻断保存——渲染时会按默认值或空文本输出
+  const unknownKeys = $derived(editing ? unknownPlaceholders(editing.body) : []);
 
   function blank(): PromptTemplate {
     bodyFocused = false;
@@ -116,6 +118,9 @@
             bind:value={editing.body}
             onfocus={() => (bodyFocused = true)}
           ></textarea>
+          {#if unknownKeys.length > 0}
+            <p class="field-warn">{t.gen.unknownPlaceholders(unknownKeys)}</p>
+          {/if}
           <label for="tpl-neg">{t.gen.templateNegativeLabel}</label>
           <textarea id="tpl-neg" rows="2" bind:value={editing.negative}></textarea>
         {/if}

@@ -137,9 +137,25 @@ export function rowFormatOf(r: PlayerRecord): 'extPlayer' | 'extStaff' {
   return personKindGroup(r) === 'staff' ? 'extStaff' : 'extPlayer';
 }
 
-/** 名单视图复位为「全部」（名单预览 onReset 调用，与 newganFilter 复位同款口径）。 */
+/** 名单视图复位为「全部」（名单预览 onReset 调用，与 newgenFilter 复位同款口径）。 */
 export function resetRosterView() {
   appStore.rosterView = 'all';
+}
+
+/** 搜索用的小写拼接串缓存：PlayerRecord 是后端名单快照，UI 从不原地修改其字段，
+ *  故按对象身份缓存一次即可（换代后旧记录被整份丢弃，WeakMap 随之回收）。 */
+const searchTextCache = new WeakMap<PlayerRecord, string>();
+
+/** 一行的搜索正文：UID、姓名、国籍、俱乐部拼成一份小写串。
+ *  【为什么拼接】逐字段 toLowerCase 是每行 4 次字符串分配；大名单（十几万行）上这是搜索的主要开销。
+ *  分隔符用 \u0000（键盘输入不了），避免「UID 尾部 + 姓名开头」拼出跨字段的假命中。 */
+function searchText(r: PlayerRecord): string {
+  let s = searchTextCache.get(r);
+  if (s === undefined) {
+    s = `${r.uid}\u0000${r.name}\u0000${r.primaryNat}\u0000${r.detailed?.club ?? ''}`.toLowerCase();
+    searchTextCache.set(r, s);
+  }
+  return s;
 }
 
 /** 名单搜索口径（名单预览表格 / 单人替换卡共用这一份实现）：
@@ -147,18 +163,15 @@ export function resetRosterView() {
  *  俱乐部只有拓展名单有（基础名单为空串，不参与匹配）；搜索词为空视为全部命中。 */
 export function matchPlayer(r: PlayerRecord, word: string): boolean {
   const w = word.trim().toLowerCase();
-  if (!w) return true;
-  return (
-    r.uid.toLowerCase().includes(w) ||
-    r.name.toLowerCase().includes(w) ||
-    r.primaryNat.toLowerCase().includes(w) ||
-    (r.detailed?.club ?? '').toLowerCase().includes(w)
-  );
+  return !w || searchText(r).includes(w);
 }
 
-/** 过滤出命中的记录（保持入参顺序）；搜索词为空时原样返回。 */
+/** 过滤出命中的记录（保持入参顺序）；搜索词为空时原样返回。
+ *  搜索词只在入口归一化一次（旧实现把它放进逐行匹配里，等于每行重新 trim+toLowerCase）。 */
 export function filterPlayers(rows: readonly PlayerRecord[], word: string): PlayerRecord[] {
-  return word.trim() ? rows.filter((r) => matchPlayer(r, word)) : [...rows];
+  const w = word.trim().toLowerCase();
+  if (!w) return [...rows];
+  return rows.filter((r) => searchText(r).includes(w));
 }
 
 /** 悬停提示：样式见 app.css 的 .tip（虚线描边 + 页面底色）。文本为空/缺省不挂载。

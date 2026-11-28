@@ -88,6 +88,15 @@
       await revealItemInDir(p);
     }
   }
+
+  /** 打开应用数据目录：日志文件就在 data 目录里，在文件管理器中定位它即等于直达目录。
+   *  数据目录路径随平台不同（Windows %APPDATA%、macOS Application Support、Linux XDG），
+   *  后端启动时也会把路径写进日志第一条（「应用数据目录：…」）。 */
+  async function openDataDir() {
+    const p = appStore.snapshot?.logPath;
+    if (!p) return;
+    await revealItemInDir(p);
+  }
 </script>
 
 <!-- 窗口级 Esc 监听（svelte:window 不能放在 {#if} 内）；抽屉未开时短路 -->
@@ -116,6 +125,7 @@
       </select>
       <span class="flex-1"></span>
       <button class="btn" onclick={openLogFile}>{t.log.openFileBtn}</button>
+      <button class="btn" onclick={openDataDir}>{t.log.openDirBtn}</button>
       <button class="btn" onclick={clearDisplay}>{t.log.clearBtn}</button>
       <button
         class="icon-btn"

@@ -12,10 +12,10 @@
   import { api } from "../../services/api";
   import { createAvatarBlobs } from "../../avatarBlobs.svelte";
   import { showError } from "../../ui/dialog";
-  import { t } from "../../text"; // 全局文案常量
+  import { t } from "../../text";
   import { appStore, basedValue, filterPlayers, tip } from "../../stores/app.svelte";
   import { ui } from "../../stores/ui.svelte";
-  import { imageaiStore, setSourcePlayer } from "../../stores/imageai.svelte"; // 生图数据源
+  import { imageaiStore, setSourcePlayer } from "../../stores/imageai.svelte";
   import Icon from "../../ui/Icon.svelte";
   import type { PlayerPreview, PlayerRecord } from "../../types";
 
@@ -28,14 +28,17 @@
   let previewedUid = $state("");
   const face = createAvatarBlobs(); // 本卡头像的 blob 账，回收由加载器代管
 
-  // 命中名单与停靠位置：「上一个/下一个」在这份命中里前后移动
-  let matches = $state<string[]>([]);
+  // 命中名单与停靠位置：「上一个/下一个」在这份命中里前后移动。
+  // 【$state.raw】matches / roster 只整体赋值、从不原地增删，换引用即驱动模板重算，
+  // 又不必为十几万个元素建代理与信号；长度直接读 matches.length，不另设镜像变量。
+  // 前提：若改成 push/splice 这类原地修改，界面不会更新，须换回 $state。
+  let matches = $state.raw<string[]>([]);
   let matchIdx = $state(0);
-  // 整份名单（后端一次给全量，与名单预览同一份数据源）：搜索在本地做，不打后端
-  let roster = $state<PlayerRecord[] | null>(null);
+  // 整份名单（后端一次给全量，与名单预览同一份数据源）：搜索在本地做，不打后端。
+  let roster = $state.raw<PlayerRecord[] | null>(null);
 
-  const snap = $derived(appStore.snapshot);
-  const busy = $derived(appStore.busy);
+  const snap = $derived(appStore.snapshot); // 当前快照：提供头像包目录作选图默认落点
+  const busy = $derived(appStore.busy || imageaiStore.queueAutoReplacing); // 替换/自动替换写档中：写档按钮禁用
 
   // 名单全量：扫描RTF / 替换收尾（rosterVersion）后重取；取不到就留空，搜索退回按 UID 直查。
   // 取数走流式接口（与名单预览同一实现），在这里攒成整份——本卡搜索要一次性在本地过全量。
@@ -45,27 +48,39 @@
   $effect(() => {
     void appStore.rosterVersion;
     const mine = ++rosterToken;
+    // 【不提前清空旧名单】重取是几十批的异步流：一换代就把 roster 置 null，等于「切档后到新名单
+    // 落地之间」的搜索全部无结果（旧实现就是这样）。这里让旧数据留到新数据到位再整体换掉。
     const acc: PlayerRecord[] = [];
     api
       .queryPlayersStream(
         (batch) => {
-          if (mine !== rosterToken) return; // 换代后旧流的批次与收尾都不得写回
-          if (batch === null) acc.length = 0; // 名单重新取数：上一代的批次作废
+          if (mine !== rosterToken) return; // 旧代数据一律丢弃
+          if (batch === null) acc.length = 0; // 名单重新取数：清掉已攒批次
           else for (const r of batch) acc.push(r);
         },
         () => mine !== rosterToken, // 换代后让数据源停止后续分块
       )
       .then(() => {
-        if (mine === rosterToken) roster = acc;
+        if (mine !== rosterToken) return;
+        roster = acc;
+        // 新名单落地：把命中的 UID 收窄到新名单里还在的那些（跨档后旧命中可能已不存在），
+        // 而不是一律清空——用户重取期间刚搜过的结果不该无声消失。
+        if (matches.length > 0) {
+          const alive = new Set(acc.map((r) => r.uid));
+          matches = matches.filter((u) => alive.has(u));
+          if (matchIdx >= matches.length) matchIdx = 0;
+        }
       })
       .catch(() => {
-        if (mine === rosterToken) roster = [];
+        if (mine !== rosterToken) return;
+        roster = [];
+        matches = [];
+        matchIdx = 0;
       });
   });
 
-  // 【请求令牌】preview_player 是同步命令，缓存未命中时要整份重解析档景（15 万行量级、秒级），
-  // 响应先后完全不可控。若把 await 的结果直接写回界面：「搜 A → 立刻点下一个」时，
-  // A 的后到响应会把卡片盖回 A，用户接着点替换就改了 A 那一行 —— 静默改错人，事后无从发现
+  // 请求令牌：preview_player 是同步命令，缓存未命中时要重解析档景（15 万行、秒级），响应顺序不可控；
+  // 将旧响应作废，只认最新请求，因为迟到的旧响应会把卡片盖回上一个球员，用户接着替换就会改错人。
   let previewToken = 0;
 
   /** 拉某名球员的预览，并把图片装载为 blob URL
@@ -216,7 +231,7 @@
       if (v) out.push({ label, value: v, ...opts });
     };
     push(t.table.colSkin, d.skinCode);
-    if (d.isNewgan.trim()) push(t.table.colNewgan, d.isNewgan, { accent: true });
+    if (d.isNewgen.trim()) push(t.table.colNewgen, d.isNewgen, { accent: true });
     push(t.table.colGender, d.gender);
     push(t.table.colAge, d.age);
     push(t.table.colHeight, d.height);

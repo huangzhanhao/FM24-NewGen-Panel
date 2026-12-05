@@ -203,12 +203,15 @@ pub struct QueueProgress {
 }
 
 /// 收尾事件负载：finished=成功数、failed=失败数（含「已取消」）、total=本次启动的条目总数。
+/// batch_id 为启动时前端传入的批次标识：前端据此丢弃上一批迟到的 finished（否则旧批收尾
+/// 会清掉新批的运行态与摘要）。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueFinished {
     pub finished: u32,
     pub failed: u32,
     pub total: u32,
+    pub batch_id: String,
 }
 
 /// 事件出口 Seam：run_queue 不直接持有 AppHandle，经此 trait 发事件——
@@ -316,8 +319,8 @@ pub struct QueueEditArg {
 
 /// 只覆盖 Queued 条目的 req；非 Queued 或不存在的 id 原样跳过。返回实际写入条数。
 ///
-/// 不做参数合法性校验：`start_queue` 前的 [`validate_entries`] 会整批拦截，执行期还会再按
-/// 厂商能力位判一次。整批一次性写入（调用方持锁），不会出现改了一半的中间态。
+/// 不做参数合法性校验：`start_queue` 不做整批预检（[`validate_entries`] 只在入队时调用），
+/// 执行期逐条按厂商能力位校验，非法条目在该条上失败。整批一次性写入（调用方持锁），不会出现改了一半的中间态。
 /// 身份字段`uid`/`name`/`template_id` 为空时保留队列原值——它们决定画廊归属，不属于可改的生成参数。
 pub fn apply_queue_edits(entries: &mut [QueueEntry], edits: &[QueueEditArg]) -> usize {
     let is_blank = |v: &Option<String>| v.as_deref().unwrap_or("").trim().is_empty();
@@ -385,6 +388,8 @@ struct EntryCtx {
     executor: Arc<dyn GenExecutor>,
     sleeper: Arc<dyn Sleeper>,
     sink: Arc<dyn EventSink>,
+    /// 批次标识（start_queue 传入）：收尾事件原样带回，供前端按批过滤迟到事件。
+    batch_id: String,
 }
 
 /// 跑完队列里所有 Queued 条目，返回 (finished, failed, total)。
@@ -412,6 +417,7 @@ pub async fn run_queue(
     executor: Arc<dyn GenExecutor>,
     sleeper: Arc<dyn Sleeper>,
     sink: Arc<dyn EventSink>,
+    batch_id: String,
 ) -> (u32, u32, u32) {
     // 短锁：复位 cancel + 摘出本次要跑的 Queued 条目 id（总量即 total，事件分母固定）。
     let (ids, total, cancel) = {
@@ -453,6 +459,7 @@ pub async fn run_queue(
         executor,
         sleeper,
         sink,
+        batch_id,
     });
     let mut handles = Vec::new();
     let mut canceled = 0u32;
@@ -553,6 +560,7 @@ pub async fn run_queue(
         finished,
         failed,
         total,
+        batch_id: ctx.batch_id.clone(),
     });
     (finished, failed, total)
 }
@@ -1000,6 +1008,7 @@ mod tests {
                 executor,
                 Arc::clone(&self.sleeper) as Arc<dyn Sleeper>,
                 Arc::clone(&self.sink) as Arc<dyn EventSink>,
+                TEST_BATCH_ID.to_string(),
             ))
         }
 
@@ -1016,6 +1025,7 @@ mod tests {
                 executor,
                 Arc::clone(&self.sleeper) as Arc<dyn Sleeper>,
                 Arc::clone(&self.sink) as Arc<dyn EventSink>,
+                TEST_BATCH_ID.to_string(),
             ))
         }
 
@@ -1097,6 +1107,9 @@ mod tests {
 
     // ===================== run_queue（替身执行器，不触网） ===========================================================
 
+    /// 测试用批次 id：run_queue 的 batch_id 入参与 finished 载荷断言共用。
+    const TEST_BATCH_ID: &str = "b-test";
+
     #[test]
     fn run_queue_only_runs_selected_entries() {
         // 按勾选启动：只跑传进来的 id，其余排队条目必须原样留在队列里（下一批还能跑）。
@@ -1164,7 +1177,8 @@ mod tests {
                 vec![QueueFinished {
                     finished: 3,
                     failed: 0,
-                    total: 3
+                    total: 3,
+                    batch_id: TEST_BATCH_ID.to_string(),
                 }]
             );
         }
@@ -1666,6 +1680,7 @@ mod tests {
                 executor,
                 sleeper,
                 sink,
+                TEST_BATCH_ID.to_string(),
             ));
             let _ = tx.send(out);
         });
@@ -1811,12 +1826,12 @@ mod tests {
         assert_eq!(q.entries[1].req.prompt, "一张脸", "在跑条目原样");
         assert_eq!(q.entries[2].req.prompt, "一张脸", "已成功条目原样");
 
-        // 写回**不做参数合法性校验**（合法性由 start_queue 前的 validate_entries 兜底）：
+        // 写回**不做参数合法性校验**（合法性由队列执行到该条目时校验）：
         // 一份「不合规」的参数在这里照样落库，队列照样不变形——这是刻意口径，不是漏判。
         let mut odd_edit = edit_arg(&ids[0]);
         odd_edit.req.n = 9;
         assert_eq!(apply_queue_edits(&mut q.entries, &[odd_edit]), 1);
-        assert_eq!(q.entries[0].req.n, 9, "写回层不拦参数，交由启动前校验");
+        assert_eq!(q.entries[0].req.n, 9, "写回层不拦参数，交由执行时校验");
         assert_eq!(q.entries[0].status, QueueStatus::Queued);
     }
 }

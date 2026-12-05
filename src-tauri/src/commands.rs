@@ -45,6 +45,9 @@ pub struct AppState {
     pub cancel: Arc<AtomicBool>,   // 请求取消标志
     pub running: Arc<AtomicBool>,  // 是否正在替换
     pub rtf_cache: Arc<Mutex<Arc<Vec<PlayerRecord>>>>, // 最近一次解析的球员缓存（Arc 句柄：流水线只克隆指针，不整表复制；作用域见 clear_caches_if_scope_changed）
+    /// 名单缓存代次：每次整份替换（清空/扫描填充/panic 作废）+1。分块协议把它随块回传，
+    /// 前端据此发现「同条数重填」这类 total 不变的换代（见 query_players_chunk）。
+    pub roster_gen: Arc<AtomicU64>,
     pub roster_meta: Arc<Mutex<Option<RosterSummary>>>, // 最近一次扫描的名单摘要伴随态（与 rtf_cache 同生共死；None=本会话未扫描）
     pub roster_origin: Arc<Mutex<Option<RosterOrigin>>>, // 名单缓存的来源（kind + 扫描当时的路径；与 rtf_cache 同生共死，替换前据此判断能否复用）
     pub mapping_cache: Arc<Mutex<Vec<MappingEntry>>>, // 最近一次生成的映射缓存（同上；两者切档/切组/换名单一律清空）
@@ -90,7 +93,12 @@ fn clear_caches_if_scope_changed(state: &State<'_, AppState>, before: (String, O
     if after == before {
         return; // 作用域没变（例如删的是别的组）：手上这份缓存仍然对应当前档当前组
     }
-    *state.rtf_cache.lock().unwrap() = Arc::new(Vec::new());
+    // 换代与换内容必须在同一把锁内完成：分块读取在缓存锁里读代次，锁外读到的配对才不自相矛盾。
+    {
+        let mut cache = state.rtf_cache.lock().unwrap();
+        *cache = Arc::new(Vec::new());
+        state.roster_gen.fetch_add(1, Ordering::SeqCst);
+    }
     state.mapping_cache.lock().unwrap().clear();
     *state.roster_meta.lock().unwrap() = None;
     *state.roster_origin.lock().unwrap() = None;
@@ -184,7 +192,8 @@ pub struct GroupInfo {
     pub fm: String,
 }
 
-/// 当前组 config.xml 的路径与存在性（快照附带，前端渲染 config.xml 行）。
+/// 一份 config.xml 的路径与存在性（快照附带，前端渲染 config.xml 行）。
+/// 存档台有两份：头像包内的 live config.xml，以及本档本组的存档快照（.user 下的副本）。
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfigXmlInfo {
@@ -203,7 +212,8 @@ pub struct AppSnapshot {
     pub current_rtf: String,               // 当前组的 RTF
     pub current_fm: String,                // 当前组的 FM 存档
     pub replacing: bool,                   // 是否正在替换
-    pub config_xml: Option<ConfigXmlInfo>, // 当前组的 config.xml（无选中组为 None）
+    pub config_xml: Option<ConfigXmlInfo>, // 本档本组的存档快照（config.xml 的存档副本；无选中组为 None）
+    pub pack_config_xml: Option<ConfigXmlInfo>, // 当前头像包内的 live config.xml（FM 实际读取的映射文件）
     pub log_path: String,                  // 日志文件路径
     /// 球员/职员缓存条数：就绪胶囊判断「缓存合法且非空」的唯一口径（0 = 未就绪）。
     pub roster_count: usize,
@@ -230,6 +240,14 @@ fn snapshot(state: &State<'_, AppState>) -> AppSnapshot {
         }
         None => None,
     };
+    // 头像包根目录下的 live config.xml：FM 实际读取的映射文件（与上面 .user 里的存档快照区分）。
+    let pack_config_xml = pm.cur_group.as_ref().map(|g| {
+        let path = Path::new(g).join("config.xml");
+        ConfigXmlInfo {
+            path: path.to_string_lossy().to_string(),
+            exists: path.is_file(),
+        }
+    });
     AppSnapshot {
         profiles: pm.config.profile.keys().cloned().collect(),
         current_profile: pm.cur_prf.clone(),
@@ -248,6 +266,7 @@ fn snapshot(state: &State<'_, AppState>) -> AppSnapshot {
         current_fm: pm.get_cur_fm(),
         replacing: state.running.load(Ordering::SeqCst), // SeqCst 是最严格的内存顺序（跨线程同步标志）
         config_xml,
+        pack_config_xml,
         log_path: state.logger.path().to_string_lossy().to_string(),
         roster_count,
         roster_kind,
@@ -429,6 +448,14 @@ pub fn preview_profile(state: State<'_, AppState>, name: String) -> Result<AppSn
             exists: path.is_file(),
         }
     });
+    // 头像包内的 live config.xml（按被浏览档的组路径计算，与激活档口径一致）。
+    let pack_config_xml = cur_group.as_ref().map(|g| {
+        let path = Path::new(g).join("config.xml");
+        ConfigXmlInfo {
+            path: path.to_string_lossy().to_string(),
+            exists: path.is_file(),
+        }
+    });
     Ok(AppSnapshot {
         profiles: pm.config.profile.keys().cloned().collect(),
         current_profile: name, // 浏览口径：返回被浏览的存档名
@@ -446,6 +473,7 @@ pub fn preview_profile(state: State<'_, AppState>, name: String) -> Result<AppSn
         current_fm: cur_group.as_ref().and_then(|g| prf_cfg.groups.get(g)).map(|g| g.fm.clone()).unwrap_or_default(),
         replacing: state.running.load(Ordering::SeqCst),
         config_xml,
+        pack_config_xml,
         log_path: state.logger.path().to_string_lossy().to_string(),
         roster_count: state.rtf_cache.lock().unwrap().len(),
         roster_kind: state.roster_origin.lock().unwrap().as_ref().map(|o| o.kind),
@@ -602,7 +630,11 @@ pub async fn scan_rtf(app: AppHandle, state: State<'_, AppState>) -> Result<Rost
     let mut progress = TaskProgress::new(&app, "扫描RTF");
     let t = Instant::now(); // 解析耗时（识别 + 全量解析），与替换流水线同一段同口径
     let (summary, data, counts) = scan_rtf_core(&rtf, nat, &*state.logger, &mut |done, total| progress.report(done, total))?;
-    *state.rtf_cache.lock().unwrap() = Arc::new(data); // 名单预览（query_players）直接读这份缓存（全字段）
+    {
+        let mut cache = state.rtf_cache.lock().unwrap();
+        *cache = Arc::new(data);
+        state.roster_gen.fetch_add(1, Ordering::SeqCst);
+    } // 名单预览（query_players）直接读这份缓存（全字段）
     *state.roster_meta.lock().unwrap() = Some(summary.clone()); // 摘要伴随态：与缓存同生共死（读取侧格式三件套的来源）
     // 来源记录同样随缓存在此落位：替换前按它判断能否复用（缓存没有路径键，只能靠这份记录判归属）。
     *state.roster_origin.lock().unwrap() = Some(RosterOrigin { kind: "rtf", path: rtf.clone() });
@@ -645,7 +677,11 @@ pub async fn scan_fm_memory(app: AppHandle, state: State<'_, AppState>) -> Resul
     })
     .await
     .map_err(|e| format!("游戏内存读取的后台线程异常退出：{e}"))??;
-    *state.rtf_cache.lock().unwrap() = Arc::new(scan.records);
+    {
+        let mut cache = state.rtf_cache.lock().unwrap();
+        *cache = Arc::new(scan.records);
+        state.roster_gen.fetch_add(1, Ordering::SeqCst);
+    }
     *state.roster_meta.lock().unwrap() = Some(scan.summary.clone());
     // 来源标记：路径对内存路线没有意义（同一份游戏数据），留空串。
     *state.roster_origin.lock().unwrap() = Some(RosterOrigin { kind: "memory", path: String::new() });
@@ -709,7 +745,11 @@ pub async fn scan_fm(app: AppHandle, state: State<'_, AppState>) -> Result<Roste
     .await
     .map_err(|e| format!("扫描 FM 存档的后台线程异常退出：{e}"))?;
     let (data, summary, counts) = parsed?;
-    *state.rtf_cache.lock().unwrap() = Arc::new(data);
+    {
+        let mut cache = state.rtf_cache.lock().unwrap();
+        *cache = Arc::new(data);
+        state.roster_gen.fetch_add(1, Ordering::SeqCst);
+    }
     *state.roster_meta.lock().unwrap() = Some(summary.clone()); // 与 scan_rtf 同款：摘要随缓存一并落位
     *state.roster_origin.lock().unwrap() = Some(RosterOrigin { kind: "fm", path: fm.clone() });
     state.logger.info(
@@ -827,6 +867,8 @@ struct ReplaceCtx {
     /// 唯一的 running 复位出口：线程函数返回（正常或 unwind）时 Drop。
     _running: RunningGuard,
     rtf_cache: Arc<Mutex<Arc<Vec<PlayerRecord>>>>,
+    /// 名单缓存代次（与 rtf_cache 同源）：panic 作废缓存时同步 +1，分块读取据此丢弃旧代块。
+    roster_gen: Arc<AtomicU64>,
     mapping_cache: Arc<Mutex<Vec<MappingEntry>>>,
     faces_cache: Arc<Mutex<Option<FaceIndex>>>,
     snapshot_cache: Arc<Mutex<Option<SnapshotCache>>>,
@@ -1024,6 +1066,7 @@ impl ReplaceCtx {
         let mut wiped: Vec<&str> = Vec::new();
         if wipe_if_poisoned(&self.rtf_cache) {
             wiped.push("名单");
+            self.roster_gen.fetch_add(1, Ordering::SeqCst); // 作废即换代：在途分块读取据此重取
         }
         if wipe_if_poisoned(&self.mapping_cache) {
             wiped.push("映射");
@@ -1160,6 +1203,7 @@ pub fn start_replace(app: AppHandle, state: State<'_, AppState>, args: ReplaceAr
         cancel: state.cancel.clone(),
         _running: running,
         rtf_cache: state.rtf_cache.clone(),
+        roster_gen: state.roster_gen.clone(),
         mapping_cache: state.mapping_cache.clone(),
         faces_cache: state.faces_cache.clone(), // 复用前比对 + 现场扫盘后回填，都在这份缓存上
         snapshot_cache: state.snapshot_cache.clone(), // 替换成功时同步刷新（快照预览的数据源）
@@ -1200,18 +1244,59 @@ pub struct PlayerPreview {
 
 /// 单人换脸（对等旧版 PlayerService.replace_single_face）。只改 config.xml 里该 UID 那一行。
 /// 支持标准一平铺：选中的图片在包根时，写入 from="图名"（ethnicity 为空串）。
+/// 写锁内比对作用域：调用方确认落点时看到的是 (存档, 头像包)，与当前激活态必须一致。
+/// 前端静置时切档/切组不会被写锁挡住，只有把期望值带进来才拦得住「看着 A 写进 B」。
+fn ensure_write_scope(
+    state: &State<'_, AppState>,
+    expect_profile: Option<&str>,
+    expect_group: Option<&str>,
+) -> Result<(), String> {
+    let (cur_profile, cur_group) = {
+        let pm = state.pm.lock().unwrap();
+        (pm.cur_prf.clone(), pm.cur_group.clone())
+    };
+    if let Some(want) = expect_profile.map(str::trim).filter(|s| !s.is_empty()) {
+        if want != cur_profile {
+            state.logger.warn(
+                "write",
+                format!("写档被拒绝：存档已切换（确认时 {want}，当前 {cur_profile}）"),
+            );
+            return Err(format!(
+                "写入目标已变化：确认时是存档「{want}」，当前已切到「{cur_profile}」。请重新确认后再写入。"
+            ));
+        }
+    }
+    if let Some(want) = expect_group.map(str::trim).filter(|s| !s.is_empty()) {
+        if Some(want) != cur_group.as_deref() {
+            let now = cur_group.as_deref().unwrap_or("（未关联头像包）");
+            state.logger.warn(
+                "write",
+                format!("写档被拒绝：头像包已切换（确认时 {want}，当前 {now}）"),
+            );
+            return Err(format!(
+                "写入目标已变化：确认时的头像包已不再是当前头像包（当前：{now}）。请重新确认后再写入。"
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn replace_single_face(
     state: State<'_, AppState>,
     uid: String,
     image_path: String,
     save_backup: bool,
+    // 点击「指定替换」时的作用域快照：写锁内比对，防止确认后切档把图写进另一个档
+    expect_profile: Option<String>,
+    expect_group: Option<String>,
 ) -> Result<bool, String> {
     // 单人微调会「快照恢复 → 改行 → 写回」，与批量替换/批次自动替换共用同一份 live config.xml。
     let Some(_write_guard) = RunningGuard::acquire(&state.running) else {
         state.logger.warn("viewer", "单人换脸被拒绝：其他写档任务正在进行");
         return Err(BUSY_WRITING.into());
     };
+    ensure_write_scope(&state, expect_profile.as_deref(), expect_group.as_deref())?;
     // 手动「单人微调」只改已有映射行；没有该 UID 就报未命中，不擅自给包加行。
     replace_single_face_impl(&state, uid, image_path, save_backup, false)
 }
@@ -1315,13 +1400,20 @@ fn sync_live_to_snapshot(state: &State<'_, AppState>, snap: &Path, img_dir: &str
 /// 语义固定为「重抽」，不跟随替换面板的模式/选项：面板默认「保留」，对已有映射的球员重跑等于空操作，
 /// 「重掷」会失去撤销手动指定的意义（过滤也会把按钮变成静默空操作）。
 #[tauri::command]
-pub fn reset_single_face(state: State<'_, AppState>, uid: String, save_backup: bool) -> Result<bool, String> {
+pub fn reset_single_face(
+    state: State<'_, AppState>,
+    uid: String,
+    save_backup: bool,
+    expect_profile: Option<String>,
+    expect_group: Option<String>,
+) -> Result<bool, String> {
     let uid = uid.trim().to_string();
     // 重掷同样「快照恢复 → 抽图 → 写回」，与批量替换/批次自动替换共用写锁。
     let Some(_write_guard) = RunningGuard::acquire(&state.running) else {
         state.logger.warn("viewer", "单人重掷被拒绝：其他写档任务正在进行");
         return Err(BUSY_WRITING.into());
     };
+    ensure_write_scope(&state, expect_profile.as_deref(), expect_group.as_deref())?;
     let img_dir = {
         let pm = state.pm.lock().unwrap();
         pm.cur_group.clone().ok_or("当前没有选中组")?
@@ -1553,16 +1645,18 @@ pub fn query_players(state: State<'_, AppState>) -> Vec<PlayerRecord> {
     state.rtf_cache.lock().unwrap().as_ref().clone()
 }
 
-/// 分块查询返回体：一批名单记录 + 缓存总条数。前端逐块校验 total 一致，聚合完才上屏。
+/// 分块查询返回体：一批名单记录 + 缓存总条数 + 缓存代次。前端逐块校验 total 与 generation
+/// 一致（generation 能发现同条数重填），聚合完才上屏。
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerChunk {
     pub items: Vec<PlayerRecord>,
     pub total: usize,
+    pub generation: u64,
 }
 
 /// 名单预览分块取数：`limit` 夹到 1..=65536（是传输块大小，与 UI 每页行数无关）；
-/// `offset >= total` 返回空 items 且 total 不变（换代竞争下前端据 total 判重取）；
+/// `offset >= total` 返回空 items 且 total 不变（换代竞争下前端据 total + generation 判重取）；
 /// 锁内对缓存切片、只 clone 当块，避免整份大名单逐次复制。
 /// 【为什么是 async】同步命令在主线程执行：十几万行连续分块时，克隆与响应序列化会把
 /// GUI 线程占满，期间界面整体发卡。放后台线程只影响这一条命令。
@@ -1573,22 +1667,30 @@ pub async fn query_players_chunk(
     limit: usize,
 ) -> Result<PlayerChunk, String> {
     let cache = Arc::clone(&state.rtf_cache);
-    tauri::async_runtime::spawn_blocking(move || query_players_chunk_of(&cache, offset, limit))
+    let gen = Arc::clone(&state.roster_gen);
+    tauri::async_runtime::spawn_blocking(move || query_players_chunk_of(&cache, &gen, offset, limit))
         .await
         .map_err(|e| format!("名单分块读取的后台线程异常退出：{e}"))
 }
 
 /// query_players_chunk 的切片主体（State 不可在单测构造，抽出可测部分锁死边界行为）。
-fn query_players_chunk_of(cache: &Mutex<Arc<Vec<PlayerRecord>>>, offset: usize, limit: usize) -> PlayerChunk {
+/// 代次在缓存锁内读：写侧「换内容 + 抬代次」同锁完成，故 (切片, 代次) 必属同一代。
+fn query_players_chunk_of(
+    cache: &Mutex<Arc<Vec<PlayerRecord>>>,
+    gen: &AtomicU64,
+    offset: usize,
+    limit: usize,
+) -> PlayerChunk {
     let lim = limit.clamp(1, 65536);
     let cache = cache.lock().unwrap();
+    let generation = gen.load(Ordering::SeqCst);
     let total = cache.len();
     let items = if offset >= total {
         Vec::new()
     } else {
         cache[offset..(offset + lim).min(total)].to_vec()
     };
-    PlayerChunk { items, total }
+    PlayerChunk { items, total, generation }
 }
 
 /// 按 uid 批量取球员记录（队列坞条目行的身份信息：年龄/所在地帮认人）。
@@ -2064,18 +2166,37 @@ pub fn save_generated_image(
     image_id: String,
     target_path: String,
 ) -> Result<String, String> {
-    let src = image_ai::tmp_dir(&state.data_dir).join(format!("{image_id}.png"));
-    if !src.is_file() {
-        return Err("源图片已失效（临时目录已清理）".into());
+    // 源文件按 file_stem 现找：生成图扩展名由服务商响应决定（可能 jpeg/webp），不能写死 .png
+    // ——否则非 PNG 的图会一律报「源图片已失效」。
+    let src = find_tmp_image(&image_ai::tmp_dir(&state.data_dir), &image_id)?;
+    let src_ext = src
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("png")
+        .to_ascii_lowercase();
+    let mut target = PathBuf::from(&target_path);
+    match target.extension().and_then(|s| s.to_str()) {
+        // 用户没写扩展名：补上真实格式，落盘文件名才和内容一致
+        None => {
+            target.set_extension(&src_ext);
+        }
+        // 显式写了别的格式：另存只做字节复制、不转码，必须说清为什么不给写
+        Some(ext) if !ext.eq_ignore_ascii_case(&src_ext) => {
+            return Err(format!(
+                "目标扩展名 .{ext} 与图片实际格式 .{src_ext} 不一致：另存不转码，请改用 .{src_ext} 后再保存"
+            ));
+        }
+        Some(_) => {}
     }
-    json_store::copy_atomic(&src, Path::new(&target_path))?;
+    json_store::copy_atomic(&src, &target)?;
     // 保存落点（路径 + 文件名）回写画廊记录，让「另存为」也有可追溯的最终位置。
     // 失败只告警——文件已安全落盘，不能因记录写不进去就报保存失败。
-    if let Err(e) = image_ai::record_saved_image(&state.data_dir, &image_id, Path::new(&target_path)) {
+    if let Err(e) = image_ai::record_saved_image(&state.data_dir, &image_id, &target) {
         state.logger.warn("image_ai", format!("保存落点写入画廊记录失败（{image_id}）: {e}"));
     }
-    state.logger.info("image_ai", format!("生成图另存：{target_path}"));
-    Ok(target_path)
+    let target_str = target.to_string_lossy().to_string();
+    state.logger.info("image_ai", format!("生成图另存：{target_str}"));
+    Ok(target_str)
 }
 
 /// 在 `.imgtmp` 里按 image_id 找源文件。生成图扩展名由服务商响应决定，故按 file_stem 遍历比对（不写死 .png）。
@@ -2379,6 +2500,10 @@ pub fn save_and_replace(
     uid: String,
     rel_target: Option<String>,
     save_backup: bool,
+    // 点击「保存并替换」时弹窗里显示的作用域（档 + 组）。写锁内比对，不一致就整单拒绝：
+    // 前端静置时切档/切组不会被写锁挡住，只有把期望值带进来才拦得住「看着 A 写进 B」。
+    expect_profile: Option<String>,
+    expect_group: Option<String>,
 ) -> Result<SaveReplaceResult, String> {
     let uid = uid.trim().to_string();
     // ① 统一写锁：保存链路包含「复制图片 → 改 config.xml → 同步快照」，必须整段持锁；
@@ -2387,6 +2512,8 @@ pub fn save_and_replace(
         state.logger.warn("image_ai", "保存并替换被拒绝：其他写档任务正在进行");
         return Err(BUSY_WRITING.into());
     };
+    // ①.5 作用域校验（写锁内读当前档/组）：与弹窗确认时看到的那一份必须一致
+    ensure_write_scope(&state, expect_profile.as_deref(), expect_group.as_deref())?;
     // ② 短锁取生效配置里的命名模板（clone 一份字符串即放锁，锁内不做任何重活）。
     let pattern = state.image.lock().unwrap().settings.naming_pattern.clone();
     // ③ 源文件：.imgtmp 按 image_id 找（扩展名不写死，见 find_tmp_image）。
@@ -2802,23 +2929,34 @@ fn run_auto_replace_batch(
 pub struct SaveTargetPreview {
     pub base: String,
     pub rel: String,
+    /// 落点所属存档与头像包：前端把它显示在弹窗里，并在提交时原样带回做一致性校验。
+    /// 不做这一步，弹窗打开后切档/切组，用户看着 A 的落点、写进 B 的 config.xml。
+    pub profile: String,
+    pub group: String,
 }
 
 #[tauri::command]
 pub fn preview_save_target(state: State<'_, AppState>, uid: String) -> Result<SaveTargetPreview, String> {
     let uid = uid.trim().to_string();
-    let img_dir = {
+    let (img_dir, cur_profile) = {
         let pm = state.pm.lock().unwrap();
-        pm.cur_group
+        let group = pm
+            .cur_group
             .clone()
-            .ok_or("请先关联头像包（当前没有选中组），再保存并替换")?
+            .ok_or("请先关联头像包（当前没有选中组），再保存并替换")?;
+        (group, pm.cur_prf.clone())
     };
     let pattern = state.image.lock().unwrap().settings.naming_pattern.clone();
     let base = Path::new(&img_dir).join(GENERATED_DIR);
     let pool = resolve_pool(&state, &uid);
     let (_, rel) = plan_save_target(&base, &pool, &pattern, &uid, None)?;
     // 分隔符统一成 "/"：前端把 base 与可编辑的 rel 直接拼起来展示，混用两种分隔符会读起来很别扭。
-    Ok(SaveTargetPreview { base: base.to_string_lossy().replace('\\', "/"), rel })
+    Ok(SaveTargetPreview {
+        base: base.to_string_lossy().replace('\\', "/"),
+        rel,
+        profile: cur_profile,
+        group: img_dir,
+    })
 }
 
 // 批量生成队列（gen_queue::run_queue 承担实际调度）
@@ -2977,7 +3115,7 @@ pub async fn start_queue(
     let executor: Arc<dyn gen_queue::GenExecutor> = Arc::new(gen_queue::RealExecutor);
     // 真实睡眠：重试退避经 spawn_blocking 睡（不阻塞异步运行时）。
     let sleeper: Arc<dyn gen_queue::Sleeper> = Arc::new(gen_queue::RealSleeper);
-    let auto_ctx = auto_scope.map(|scope| (scope, batch_ids, batch_id));
+    let auto_ctx = auto_scope.map(|scope| (scope, batch_ids, batch_id.clone()));
     let app_for_apply = app.clone();
     tauri::async_runtime::spawn(async move {
         let (finished, failed, total) =
@@ -2991,6 +3129,7 @@ pub async fn start_queue(
                 executor,
                 sleeper,
                 sink,
+                batch_id,
             )
             .await;
         log::info!(
@@ -3050,7 +3189,8 @@ pub fn cancel_queue(state: State<'_, AppState>) -> Result<Vec<gen_queue::QueueEn
 }
 
 /// 写回队列条目的生成参数（手动确认用）：只改 Queued 条目，状态/uid/name 不动。
-/// 参数合法性不在这里判：启动前 `validate_entries` 会整批拦下不合规条目。
+/// 参数合法性不在这里判：`start_queue` 不做整批预检（`validate_entries` 只在入队时调用），
+/// 执行期逐条校验，非法条目在该条上失败。
 #[tauri::command]
 pub fn update_queue_entries(
     state: State<'_, AppState>,
@@ -4059,22 +4199,24 @@ mod tests {
         };
         let full: Vec<PlayerRecord> = (0..5).map(mk).collect();
         let cache = Mutex::new(Arc::new(full.clone()));
+        let gen = AtomicU64::new(7);
         // limit=0（防呆）与 999999（超上限）都夹进 1..=65536。
-        let c0 = query_players_chunk_of(&cache, 0, 0);
+        let c0 = query_players_chunk_of(&cache, &gen, 0, 0);
         assert_eq!((c0.items.len(), c0.total), (1, 5), "limit=0 夹到 1");
-        let cbig = query_players_chunk_of(&cache, 0, 999_999);
+        assert_eq!(c0.generation, 7, "代次随块回传");
+        let cbig = query_players_chunk_of(&cache, &gen, 0, 999_999);
         assert_eq!(cbig.items.len(), 5, "limit 超上限夹到 65536（大于总数即整表）");
         assert_eq!(cbig.total, 5);
-        // offset 越界：空 items 且 total 不变（换代竞争下前端据 total 判重取）。
-        let cout = query_players_chunk_of(&cache, 5, 10);
+        // offset 越界：空 items 且 total 不变（换代竞争下前端据 total + generation 判重取）。
+        let cout = query_players_chunk_of(&cache, &gen, 5, 10);
         assert_eq!((cout.items.len(), cout.total), (0, 5));
-        let cout2 = query_players_chunk_of(&cache, 100, 10);
+        let cout2 = query_players_chunk_of(&cache, &gen, 100, 10);
         assert_eq!((cout2.items.len(), cout2.total), (0, 5));
         // 逐块拼接等于 query_players 的全量口径，每块 total 一致。
         let mut agg: Vec<PlayerRecord> = Vec::new();
         let mut off = 0usize;
         loop {
-            let c = query_players_chunk_of(&cache, off, 2);
+            let c = query_players_chunk_of(&cache, &gen, off, 2);
             assert_eq!(c.total, 5, "块间 total 必须一致");
             if c.items.is_empty() {
                 break;
@@ -4083,5 +4225,9 @@ mod tests {
             agg.extend(c.items);
         }
         assert_eq!(agg, full, "分块聚合应还原全量");
+        // 同条数重填：total 不变但代次 +1，前端靠 generation 才能发现换代。
+        gen.fetch_add(1, Ordering::SeqCst);
+        let creload = query_players_chunk_of(&cache, &gen, 0, 2);
+        assert_eq!((creload.total, creload.generation), (5, 8));
     }
 }

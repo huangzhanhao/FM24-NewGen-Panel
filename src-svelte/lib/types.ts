@@ -28,7 +28,7 @@ export interface PlayerRecord {
 }
 
 /** 名单分块取数的一块（对应 Rust 的 PlayerChunk）：total 是缓存全量条数，各块应一致。 */
-export interface PlayerChunk { items: PlayerRecord[]; total: number; }
+export interface PlayerChunk { items: PlayerRecord[]; total: number; generation: number; }
 
 /** 一条头像映射（对应 Rust 的 MappingEntry）。 */
 export interface MappingEntry { uid: string; ethnicity: string; image: string; }
@@ -61,14 +61,20 @@ export interface RtfScanResult {
   formatCode: RtfFormatCode; language: string;
 }
 
-/** 当前组 config.xml 的路径与存在性（对应 Rust 的 ConfigXmlInfo）。 */
+/** 一份 config.xml 的路径与存在性（对应 Rust 的 ConfigXmlInfo）。
+ *  存档台涉及两份：头像包内的 live config.xml，以及本档本组的存档快照（.user 下的副本）。 */
 export interface ConfigXmlInfo { path: string; exists: boolean; }
 
 /** 应用全局快照（对应 Rust 的 AppSnapshot）；前端大部分界面基于它渲染。 */
 export interface AppSnapshot {
   profiles: string[]; currentProfile: string; groups: GroupInfo[];
   currentGroup: string | null; currentRtf: string; currentFm: string;
-  replacing: boolean; configXml: ConfigXmlInfo | null; logPath: string;
+  replacing: boolean;
+  /** 本档本组的存档快照（config.xml 的存档副本）。 */
+  configXml: ConfigXmlInfo | null;
+  /** 当前头像包内的 live config.xml（FM 实际读取的映射文件）。 */
+  packConfigXml: ConfigXmlInfo | null;
+  logPath: string;
   /** 球员/职员缓存条数：就绪胶囊判断「缓存非空」的唯一后端口径（0=未就绪）。 */
   rosterCount: number;
   /** 缓存来源：null=本会话未扫描；rtf/fm/memory。 */
@@ -284,7 +290,9 @@ export interface GenImage { id: string; path: string; bytes: number; }
 export interface SaveReplaceResult { image: GenImage; replaced: boolean; }
 
 /** 「保存并替换」的落点预览：base = `<当前组>/_generated` 绝对路径，rel = 相对它、用户可编辑的部分。 */
-export interface SaveTargetPreview { base: string; rel: string; }
+/** 「保存并替换」的落点预览。profile/group 是确认时的作用域，提交时原样带回供后端比对
+ *  （弹窗打开后切档/切组，用户看着 A 的落点却写进 B 的 config.xml —— 必须拦）。 */
+export interface SaveTargetPreview { base: string; rel: string; profile: string; group: string; }
 
 export interface GenResult {
   images: GenImage[];
@@ -379,7 +387,7 @@ export interface QueueEntry {
 export interface QueueProgress { status: 'running' | 'success' | 'failed'; current: number; total: number; uid: string; entryId?: string | null; stage?: string | null; }
 
 /** 收尾事件 gen:queue:finished 的载荷；failed 含「已取消」条目。 */
-export interface QueueFinished { finished: number; failed: number; total: number; }
+export interface QueueFinished { finished: number; failed: number; total: number; batchId: string; }
 
 /** 「全自动」批次收尾自动替换的汇总（事件 gen:queue:autoreplace，对应 Rust AutoReplaceSummary）。
  *  total = 本批成功出图、参与替换的条目数；applied = 映射已写入 config.xml 的条数；

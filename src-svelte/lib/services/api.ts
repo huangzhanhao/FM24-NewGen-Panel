@@ -79,7 +79,8 @@ export const api = {
 // 请求取消正在进行的替换流水线。
   cancelReplace: () => invoke<void>('cancel_replace'),
   // 名单预览的流式取数：分块拉取，每块成功即经 onBatch 交付，调用方不必等整份读完即可先渲染。
-  // total 是缓存全量条数，块间必须一致——不一致说明读取期间缓存被清/重填（切档/切组/重扫），
+  // total 是缓存全量条数、generation 是缓存代次（后端每次整份替换 +1），块间两者必须一致——
+  // 不一致说明读取期间缓存被清/重填（切档/切组/重扫；同条数重填只有 generation 能发现），
   // 此时先 onBatch(null) 声明已交付批次作废，再从头重取一次；二次仍不一致抛错，由上层 onError 弹窗，
   // 绝不把两代缓存的块拼在一起当完整名单。
   // isStale 供换代场景中断：为 true 时不再发起后续分块（也不必再校验 total / 重取）。
@@ -90,14 +91,16 @@ export const api = {
     const limit = PLAYERS_CHUNK_LIMIT;
     let offset = 0;
     let expectedTotal: number | null = null;
+    let expectedGen: number | null = null;
     let retried = false;
     for (;;) {
       if (isStale()) return; // 换代后停止拉取，别空跑整条流
       const chunk = await invoke<PlayerChunk>('query_players_chunk', { offset, limit });
       if (isStale()) return;
-      if (expectedTotal === null) {
+      if (expectedTotal === null || expectedGen === null) {
         expectedTotal = chunk.total;
-      } else if (chunk.total !== expectedTotal) {
+        expectedGen = chunk.generation;
+      } else if (chunk.total !== expectedTotal || chunk.generation !== expectedGen) {
         if (!retried) {
           retried = true;
           offset = 0;
@@ -122,9 +125,30 @@ export const api = {
   // queryAvatars：名单预览头像列按 UID 批量取头像绝对路径（一次拉一页；null = 无映射或图片不在包内）。
   queryAvatars: (uids: string[]) => invoke<Record<string, string | null>>('query_avatars', { uids }),
   // 单人替换：把指定球员头像替换为给定图片，返回是否成功（saveBackup 控制是否留备份）。
-  replaceSingleFace: (uid: string, imagePath: string, saveBackup: boolean) => invoke<boolean>('replace_single_face', { uid, imagePath, saveBackup }),
+  // expectProfile/expectGroup = 点击时确认的作用域：后端在写锁内比对，不一致整单拒绝。
+  // 未传（早期调用点）时后端跳过校验，行为与旧版一致。
+  replaceSingleFace: (
+    uid: string,
+    imagePath: string,
+    saveBackup: boolean,
+    expectProfile?: string,
+    expectGroup?: string,
+  ) =>
+    invoke<boolean>('replace_single_face', {
+      uid,
+      imagePath,
+      saveBackup,
+      expectProfile: expectProfile ?? null,
+      expectGroup: expectGroup ?? null,
+    }),
   // resetSingleFace：单人重掷——按标准规则给该球员重新抽图（固定重抽语义，后端单点注释）。
-  resetSingleFace: (uid: string, saveBackup: boolean) => invoke<boolean>('reset_single_face', { uid, saveBackup }),
+  resetSingleFace: (uid: string, saveBackup: boolean, expectProfile?: string, expectGroup?: string) =>
+    invoke<boolean>('reset_single_face', {
+      uid,
+      saveBackup,
+      expectProfile: expectProfile ?? null,
+      expectGroup: expectGroup ?? null,
+    }),
   // readImage 返回 ArrayBuffer（二进制图片字节），前端再转成 blob URL 显示。
   readImage: (path: string) => invoke<ArrayBuffer>('read_image', { path }),
   // resolveAvatar：把名单「头像」列原文解析成当前头像包内的图片绝对路径（找不到为 null）。
@@ -159,9 +183,24 @@ export const api = {
   previewSaveTarget: (uid: string) => invoke<SaveTargetPreview>('preview_save_target', { uid }),
   // 保存生成图并替换该球员头像；relTarget 为空 → 后端按球员所属池自动落点。
   // replaced 区分「真改了映射」与「只落盘」。
-  // relTarget 显式转 null：invoke 会丢掉 undefined 字段，后端 Option<String> 收不到键会报参数缺失。
-  saveAndReplace: (imageId: string, uid: string, saveBackup: boolean, relTarget?: string) =>
-    invoke<SaveReplaceResult>('save_and_replace', { imageId, uid, saveBackup, relTarget: relTarget ?? null }),
+  // expectProfile/expectGroup = 弹窗确认时显示的作用域，后端在写锁内比对，不一致整单拒绝。
+  // 四个可选参数显式转 null：invoke 会丢掉 undefined 字段，后端 Option<String> 收不到键会报参数缺失。
+  saveAndReplace: (
+    imageId: string,
+    uid: string,
+    saveBackup: boolean,
+    relTarget?: string,
+    expectProfile?: string,
+    expectGroup?: string,
+  ) =>
+    invoke<SaveReplaceResult>('save_and_replace', {
+      imageId,
+      uid,
+      saveBackup,
+      relTarget: relTarget ?? null,
+      expectProfile: expectProfile ?? null,
+      expectGroup: expectGroup ?? null,
+    }),
   // ---- 批量生成队列（命令返回均为全量快照 Vec<QueueEntry>，条目 id 由后端统一补发） ---------------------------------
   // 追加条目到队列（id 由后端补发），返回全量队列。
   addToQueue: (entries: QueueEntry[]) => invoke<QueueEntry[]>('add_to_queue', { entries }),
@@ -175,7 +214,8 @@ export const api = {
   startQueue: (ids?: string[], autoReplace = false, saveBackup = false, batchId?: string) =>
     invoke<void>('start_queue', { ids: ids ?? null, autoReplace, saveBackup, batchId: batchId ?? null }),
   // 手动确认后写回条目参数（后端只改排队中的条目，非排队/不存在的 id 原样跳过），返回全量队列。
-  // 参数非法时后端整批拒绝并回 Err（队列不变），由调用方内联展示。
+  // 参数合法性不在这里判，也永不因参数非法回 Err：start_queue 不做整批预检（validate_entries
+  // 只在入队时调用），非法条目会在执行期该条上失败，调用方不要按「整批拒绝」写分支。
   updateQueueEntries: (entries: { id: string; req: GenRequest }[]) => invoke<QueueEntry[]>('update_queue_entries', { entries }),
   // 取消批量生成队列。
   // 取消会把「未提交」的条目当场标成已取消，并回传快照（前端据此立即刷新，不等事件）。

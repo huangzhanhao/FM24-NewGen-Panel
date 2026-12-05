@@ -408,6 +408,7 @@ pub fn run() {
                 cancel: Arc::new(AtomicBool::new(false)),        // 「请求取消」标志
                 running: Arc::clone(&running),                   // 「正在替换」标志
                 rtf_cache: Arc::new(Mutex::new(Arc::new(Vec::new()))), // 最近一次解析的 RTF 球员缓存
+                roster_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)), // 名单缓存代次（分块协议换代判据）
                 roster_meta: Arc::new(Mutex::new(None)),         // 名单摘要伴随态（与 rtf_cache 同生共死）
                 roster_origin: Arc::new(Mutex::new(None)),       // 名单缓存来源（kind + 路径；替换前判断能否复用）
                 mapping_cache: Arc::new(Mutex::new(Vec::new())), // 最近一次生成的映射缓存

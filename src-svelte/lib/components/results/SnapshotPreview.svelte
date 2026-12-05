@@ -20,10 +20,20 @@
   const blobs = createAvatarBlobs(); // 本页头像图的 blob 账（翻页换代、卸载回收都在其内部）
 
   const snap = $derived(appStore.displaySnapshot); // 展示层：浏览态优先，统一取自 store getter
-  const xmlPath = $derived(snap?.configXml?.path ?? ""); // 当前展示档的快照文件
+  // 「读取快照」有两个入口：存档 config.xml（.user 下的快照副本）与头像包 config.xml（live 映射）。
+  // 只有最近一次已读路径命中当前展示档/组的其中一份时才可读——浏览切档/切组后旧路径不再算数，
+  // 避免拿别的档的快照充数。
+  const saveXmlPath = $derived(snap?.configXml?.path ?? "");
+  const packXmlPath = $derived(snap?.packConfigXml?.path ?? "");
+  const xmlPath = $derived(
+    appStore.snapshotReadPath &&
+      (appStore.snapshotReadPath === saveXmlPath || appStore.snapshotReadPath === packXmlPath)
+      ? appStore.snapshotReadPath
+      : "",
+  );
   const imgDir = $derived(snap?.currentGroup ?? ""); // 头像相对路径的根（当前展示组的头像包）
-  // 可读态：当前展示的快照正是最近一次「读取快照」的那份；切档/切组后路径不一致，回引导空态
-  const readable = $derived(!!xmlPath && xmlPath === appStore.snapshotReadPath);
+  // 可读态：最近一次「读取快照」的是当前可见的某一份 config.xml
+  const readable = $derived(!!xmlPath);
 
   // 随机人筛选（与名单预览同款，仅拓展名单显示）：'any' 任意 / 'yes' 仅随机人 / 'no' 仅真实球员。
   // 判据同为 uid 的 r- 前缀——config.xml 的 to 字段就是名单里的 UID 原文，两种表口径一致。
@@ -58,6 +68,23 @@
       showError(e);
       return [];
     },
+  });
+
+  // ---- 视图态持久化（与 appStore.snapshotViewState 双向同步） -----------------------------------------------------
+  // 与 PlayersTable 同理：构造 effect 先 reset，这里完整恢复，最后才声明写回 effect。
+  $effect(() => {
+    const ss = appStore.snapshotViewState;
+    paged.page = ss.page;
+    paged.search = ss.search;
+    paged.searchDraft = ss.searchDraft;
+    newgenFilter = ss.newgenFilter;
+  });
+  $effect(() => {
+    const ss = appStore.snapshotViewState;
+    ss.page = paged.page;
+    ss.search = paged.search;
+    ss.searchDraft = paged.searchDraft;
+    ss.newgenFilter = newgenFilter;
   });
 
   // ---- 勾选列与「加入队列」（与名单预览同口径：全选跨页、提交按全部筛选结果中勾选行） -------------------------------

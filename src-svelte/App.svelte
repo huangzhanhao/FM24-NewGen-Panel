@@ -15,7 +15,6 @@
   import ImageAiPanel from "./lib/components/imageai/ImageAiPanel.svelte";
   import StatusBar from "./lib/components/layout/StatusBar.svelte";
   import LogDrawer from "./lib/components/layout/LogDrawer.svelte";
-  import { t } from "./lib/text";
   import { appStore, initListeners } from "./lib/stores/app.svelte";
   import { initQueueListeners } from "./lib/stores/imageai.svelte";
   import { notifyReplaceResult, showError } from "./lib/ui/dialog";
@@ -25,10 +24,11 @@
   applyTheme();
 
   onMount(() => {
-    initListeners(notifyReplaceResult);
+    // 初始化失败要显性告知：旧实现不接 promise，订阅中途失败会静默留下半个应用（无进度、无日志）
+    void initListeners(notifyReplaceResult).catch(showError);
     // 队列事件订阅不挂在队列坞上：切走 AI 台期间 running/finished 仍照常入账，
     // 侧栏 queueRunning 护栏与回台后的快照/收尾摘要才不会因组件卸载而失真。
-    void initQueueListeners(showError);
+    void initQueueListeners(showError).catch(showError);
     // 主窗口关闭时顺手关掉独立帮助窗口：帮助窗口还开着的话，进程会继续驻留、应用像没退出
     if (!("__TAURI_INTERNALS__" in window)) return;
     let unlistenClose: (() => void) | undefined;
@@ -53,30 +53,23 @@
     <TopNav />
     {#if ui.workbench === "archive"}
       <SetupCard />
-      <!-- 验证视图：扫描 RTF / 读取快照后就地看结果；Tab 存 appStore.rtfPreview 两工作台共享，表内浏览态随组件卸载复位 -->
-      <RosterSnapshotTabs bind:view={appStore.rtfPreview} />
     {:else if ui.workbench === "replace"}
-      {#if appStore.browseMode}
-        <p class="hint muted small">
-          {t.replace.browseNotice(appStore.selectedProfile)}
-        </p>
-      {/if}
-      {#if appStore.missingPrerequisites.length > 0}
-        <p class="hint muted small">
-          {t.replace.todoPrefix}{appStore.missingPrerequisites.join(" · ")}
-        </p>
-      {/if}
-      <!-- 读写分栏：左栏 320 写（批量+单人常驻同栏），右栏弹性读；<1100 退化为上下堆叠（app.css 的 wb-split 断点）。 -->
-      <div class="wb-split">
-        <div class="wb-write">
-          <ReplacePanel />
-          <!-- .viewer-card 同时是窄栏容器查询锚点，单人替换卡据此感知本栏宽度。 -->
-          <PlayerViewer />
-        </div>
-        <RosterSnapshotTabs bind:view={appStore.rtfPreview} dense />
+      <!-- 顶部不放提示行：替换台纵向高度紧张，提示统一由禁用按钮的悬停说明与状态栏承担 -->
+      <!-- 与存档台同构：顶行双卡 + 名单卡直接作为 .content 的子项（间距统一走 .content 的 gap），
+           名单卡靠 flex:1 吃剩余高度；<1100 双卡上下堆叠（app.css 的 wb-write 断点）。 -->
+      <div class="wb-write">
+        <ReplacePanel />
+        <!-- .viewer-card 同时是窄栏容器查询锚点，单人替换卡据此感知本栏宽度。 -->
+        <PlayerViewer />
       </div>
     {:else}
       <ImageAiPanel />
+    {/if}
+    <!-- 名单/快照卡只渲染一份，两个工作台复用同一实例：切存档台↔替换台不销毁重建，
+         名单流不重新拉取、分页/搜索/排行现场原样保留；只有切去 AI 台才卸载（靠 appStore 的
+         视图态持久化恢复）。列宽/列集两个工作台完全一致，无工作台特例 -->
+    {#if ui.workbench !== "ai"}
+      <RosterSnapshotTabs bind:view={appStore.rtfPreview} />
     {/if}
   </main>
   <StatusBar />

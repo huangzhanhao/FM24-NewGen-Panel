@@ -48,9 +48,11 @@ export async function openHelpWindow(tab: HelpTab): Promise<void> {
     resizable: true,
     center: true,
   });
-  // 等窗口真正建好再返回：紧接着再点侧栏时 getByLabel 才能命中，不会连开两个
-  await new Promise<void>((resolve) => {
+  // 等窗口真正建好再返回：串行点击时紧接着 getByLabel 能命中，不会连开两个。
+  // 并发点击仍可能重复创建（同 label 的第二个由 Tauri 报错），这里不做 opening 互斥。
+  // 创建失败必须 reject：否则调用方以为窗口已打开，用户看到的是「点了没反应」。
+  await new Promise<void>((resolve, reject) => {
     win.once("tauri://created", () => resolve());
-    win.once("tauri://error", () => resolve());
+    win.once("tauri://error", () => reject(new Error(t.help.openFailed)));
   });
 }

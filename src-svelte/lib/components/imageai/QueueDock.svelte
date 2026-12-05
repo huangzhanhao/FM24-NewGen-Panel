@@ -38,7 +38,8 @@
   const lastFinished = $derived(imageaiStore.queueFinished); // 最近一次批量收尾摘要
   let picked = $state<Record<string, boolean>>({}); // 队列条目勾选（key=条目 id，组件内会话态）
   let expandedId = $state<string | null>(null); // 展开缩略图的成功条目 id（同时只展一条）
-  const thumbs = $state<Record<string, Array<{ id: string; url: string }>>>({}); // 条目 id → 缩略图 blob URL
+  // 条目 id → 缩略图（url 为空串=读失败；path 供「另存」按真实格式打开对话框）
+  const thumbs = $state<Record<string, Array<{ id: string; url: string; path: string }>>>({});
 
   const entries = $derived(imageaiStore.queue);
   const queuedCount = $derived(entries.filter((e) => e.status === "queued").length);
@@ -125,9 +126,11 @@
     // 【护栏】队列运行中快照被节流刷新（store 的 scheduleQueueRefresh，最密约 120ms 一次）整组
     // 替换，条目集合其实没变；不挡的话 rowAvatars.load 每次都 revoke 全部旧 URL 并逐张重读
     // read_image——IPC/磁盘抖动 + 缩略图闪烁。uid 集合不变即跳过（资料侧本就有 infoCache 去重）。
-    const uidKey = uids.join("|");
+    // 作用域键必须带组与快照版本：条目集合不变时切组 / 替换后，旧头像与旧资料都要作废重取。
+    const uidKey = `${uids.join("|")}@${appStore.snapshot?.currentGroup ?? ""}@${appStore.snapshotVersion}`;
     if (uidKey === loadedUidKey) return;
     loadedUidKey = uidKey;
+    infoCache.clear(); // 组/版本变了：旧资料一并作废（否则 rowInfo 仍显示旧作用域的数据）
     void rowAvatars.load(uids); // 头像与资料并行查：各自的令牌防过期回写
     const token = ++infoToken;
     const missing = uids.filter((u) => !infoCache.has(u));
@@ -268,7 +271,14 @@
       : rest > 0
         ? t.gen.queue.startConfirmPicked(ids.length, rest)
         : t.gen.queue.startConfirm(ids.length);
-    if (!(await confirm(text, { title: t.dialog.info }))) return;
+    // 启动前必须让用户看到「会写进哪个档/组」：队列本身不记录入队作用域，
+    // 作用域是在 start_queue 那一刻整体固化的，切档后启动就会写进新档。
+    const snap = appStore.snapshot;
+    const groupName = snap?.currentGroup
+      ? (snap.currentGroup.split(/[\\/]/).filter(Boolean).pop() ?? snap.currentGroup)
+      : "";
+    const scopeLine = snap ? `\n${t.gen.queue.startScopeTarget(snap.currentProfile, groupName)}` : "";
+    if (!(await confirm(text + scopeLine, { title: t.dialog.info }))) return;
     try {
       // 收尾摘要的复位在 queueStart action 内（store 单点维护，组件不直写共享态）。
       await queueStart(rest > 0 ? ids : undefined);
@@ -325,17 +335,29 @@
     }
     expandedId = e.id;
     if (thumbs[e.id] || !e.images?.length) return;
-    const loaded = await Promise.all(
-      e.images.map(async (im: GenImage) => ({
-        id: im.id,
-        url: await loadImageBlobUrl(im.path),
-      })),
-    );
-    if (!entries.some((en) => en.id === e.id)) {
-      for (const im of loaded) URL.revokeObjectURL(im.url); // 展开期间条目已被移除/重试：立即回收，不回写
-      return;
+    // 逐张独立成败：Promise.all 一处失败会让整批 reject，已建好的 URL 无人回收（整批泄漏）。
+    // 读不出的图留空串占位，其余照常展示。
+    const loaded: { id: string; url: string; path: string }[] = [];
+    try {
+      for (const im of e.images) {
+        let url = '';
+        try {
+          url = await loadImageBlobUrl(im.path);
+        } catch {
+          url = ''; // 单张不可读：占位处理，不阻塞整批
+        }
+        loaded.push({ id: im.id, url, path: im.path });
+      }
+      if (!entries.some((en) => en.id === e.id)) {
+        for (const im of loaded) if (im.url) URL.revokeObjectURL(im.url); // 展开期间条目已被移除/重试：立即回收，不回写
+        return;
+      }
+      thumbs[e.id] = loaded;
+    } catch (err) {
+      // 兜底：任何未预期异常都要把已建的 URL 收掉，再把错误交给统一出口
+      for (const im of loaded) if (im.url) URL.revokeObjectURL(im.url);
+      await showError(err);
     }
-    thumbs[e.id] = loaded;
   }
 </script>
 
@@ -553,12 +575,20 @@
             <div class="thumb-strip">
               {#each thumbs[e.id] ?? [] as im (im.id)}
                 <div class="thumb">
-                  <img src={im.url} alt={t.gen.queue.colPlayer} />
+                  <!-- 读失败的那张 url 为空串：直接绑 src 会回退到文档 URL（发一次无意义请求并显示裂图），
+                       故只对成功的图渲染 img，失败的给占位 -->
+                  {#if im.url}
+                    <img src={im.url} alt={t.gen.queue.colPlayer} />
+                  {:else}
+                    <span class="thumb-missing" use:tip={t.gen.imageMissing}>
+                      <Icon name="image" stroke={1.6} />
+                    </span>
+                  {/if}
                   <button
                     type="button"
                     class="btn sm thumb-save"
                     use:tip={t.gen.queue.saveImage}
-                    onclick={() => void saveGeneratedImageAs(im.id)}
+                    onclick={() => void saveGeneratedImageAs(im.id, im.path)}
                   >
                     <Icon name="download" size={12} />
                     {t.gen.queue.saveImage}
@@ -582,10 +612,7 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: var(--sp-3);
-  }
-  .dock-head {
-    margin-bottom: 0; /* .pcard-h 自带 margin-bottom，会与 .dock 的 gap 叠加过松 */
+    gap: 2px;
   }
   .toolbar {
     display: grid;
@@ -797,6 +824,17 @@
     background: var(--bg-surface);
     cursor: default;
   }
+  /* 读取失败的占位：与 img 同尺寸同描边，免得整条缩略图带塌陷导致行高跳动 */
+  .thumb-missing {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--thumb-queue-size);
+    height: var(--thumb-queue-size);
+    border: 1px dashed var(--hairline-2);
+    border-radius: var(--radius-md);
+    color: var(--text-3);
+  }
   .thumb-save {
     width: 100%;
   }
@@ -828,9 +866,7 @@
   .q-head-status {
     flex: none;
   }
-  /* 确认方式：全局 .seg3 分段控件占满整行（与「保留|覆写|生成」同款）。
-     几何仍走全局档，只在这张窄卡里收窄左右内边距——否则「手动确认|全自动」两个标签
-     叠加的最小内容宽会顶出容器。 */
+  /* 确认方式：全局 .seg3 分段控件占满整行（与「保留|覆写|生成」同款），几何走全局档 */
   .mode-row {
     display: flex;
     flex-direction: column;
@@ -839,9 +875,6 @@
   }
   .mode-row .seg3 {
     width: 100%;
-  }
-  .mode-row .seg3 button {
-    padding: var(--sp-1) var(--sp-4);
   }
   .mode-hint {
     margin: 0;

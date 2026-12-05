@@ -64,11 +64,16 @@
   // ---- 台内 UID 查询：命中即 setSourcePlayer 设为数据源 -------------------------------------------------------------
   let srcUidInput = $state("");
   let srcQueryError = $state("");
+  // 台内查询代次：preview_player 秒级且响应顺序不可控，连查两个 UID 时只认最后一次，
+  // 否则 A 晚返回会把 sourcePlayer 改回 A，用户以为在给 B 生图、实际按 A 组装提示词。
+  let srcQueryToken = 0;
   async function querySourceUid() {
     const want = srcUidInput.trim();
     if (!want) return;
+    const mine = ++srcQueryToken;
     try {
       const got = await api.previewPlayer(want);
+      if (mine !== srcQueryToken) return; // 期间又发起了新查询：旧结果不得回写
       // 回显命中的完整 UID（与 PlayerViewer 同规则），姓名缺失时退回 UID 展示
       const matched = got?.record?.uid ?? got?.mapping?.uid ?? want;
       srcProfile = got; // 资料顺手带入，免得 effect 再查一遍（preview_player 秒级）
@@ -77,6 +82,7 @@
       srcUidInput = "";
       srcQueryError = "";
     } catch {
+      if (mine !== srcQueryToken) return;
       // 未命中：数据源保持不变，就地提示（查询动作的失败不必弹系统窗）
       srcQueryError = t.gen.source.queryMiss(want);
     }
@@ -163,9 +169,22 @@
       <p class="hint">{t.gen.source.noProfile}</p>
     {/if}
     <!-- 生成 = 单张接口：转发父级 onGenerate（未提交 Key 先串行提交、错误进右栏内联条）；
-         disabled 读的 generating 与主 CTA 同源，两按钮互斥。队列占用期间不提供单张生成。 -->
+         disabled 必须覆盖父级 genDisabled 的全部判据（generating + 队列占用 + 手动核对借用态
+         + sizeError + promptOver），否则点下去父级直接 return，按钮看起来可点却毫无反应。 -->
     {#if !preview}
-      <button class="btn primary src-generate" disabled={imageaiStore.generating} onclick={() => void ongenerate()}>
+      <button
+        class="btn primary src-generate"
+        disabled={imageaiStore.generating ||
+          imageaiStore.queueRunning ||
+          imageaiStore.queueBorrowing ||
+          !!imageaiStore.sizeError ||
+          imageaiStore.promptOver}
+        use:tip={imageaiStore.sizeError ||
+          (imageaiStore.promptOver
+            ? t.gen.promptTooLong(imageaiStore.modelInfo?.capabilities.maxPromptChars ?? 0)
+            : "")}
+        onclick={() => void ongenerate()}
+      >
         {t.gen.generate}
       </button>
     {/if}
@@ -183,7 +202,6 @@
     display: flex;
     align-items: center;
     gap: var(--sp-4);
-    margin-bottom: var(--sp-3);
   }
   .src-id {
     display: flex;
@@ -211,8 +229,9 @@
     flex: 1;
     min-width: 0;
   }
+  /* 胶囊行本身不留上下 margin；需要留白时用最小高度占据（26px 胶囊 + 10px 留白） */
   .src-card .meta-row {
-    margin-bottom: var(--sp-4);
+    min-height: calc(var(--control-h-sm) + var(--sp-4));
   }
   .src-generate {
     width: 100%;

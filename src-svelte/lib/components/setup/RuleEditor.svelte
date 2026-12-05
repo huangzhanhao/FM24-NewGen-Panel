@@ -381,6 +381,8 @@
   }
 
   async function close() {
+    // 保存中禁止关闭（Esc / 点遮罩都走这里）：否则成功状态会写回已关闭的组件，用户看不到结果。
+    if (saving) return;
     if (dirty && !(await ask(t.ruleEditor.unsavedClose(standardLabel(active)), {
       title: t.ruleEditor.unsavedTitle,
     }))) return;
@@ -816,6 +818,14 @@
         <div class="modal-actions rule-actions">
           {#if notice}<span class="notice small">{notice}</span>{/if}
           {#if status && !dirty}<span class="ok-text small">{status}</span>{/if}
+          <button
+            class="btn"
+            onclick={() => void api.openRulesDir().catch(showError)}
+            disabled={saving}
+            use:tip={t.ruleEditor.openDirHint}
+          >
+            {t.ruleEditor.openDirBtn}
+          </button>
           <button
             class="btn source-btn"
             class:source-on={rawMode}

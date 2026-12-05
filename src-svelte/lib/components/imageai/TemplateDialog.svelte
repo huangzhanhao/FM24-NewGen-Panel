@@ -10,6 +10,8 @@
 
   let { open = $bindable(false) }: { open?: boolean } = $props();
   let editing = $state<PromptTemplate | null>(null);
+  /** 保存中：双击「保存」会重复写整包 config，入口与按钮双重挡住。 */
+  let saving = $state(false);
 
   // 正文 textarea 引用 + 是否已聚焦过：聚焦过就在光标选区插入占位符，从未聚焦则追加末尾
   let bodyEl = $state<HTMLTextAreaElement | null>(null);
@@ -40,13 +42,16 @@
   }
 
   async function onSave() {
-    if (!editing) return;
+    if (!editing || saving) return;
+    saving = true;
     try {
       if (!editing.id) editing.id = `t-${crypto.randomUUID()}`;
       await saveTemplate($state.snapshot(editing)); // config 整包写回 + 悬空回退见 store action
       editing = null;
     } catch (e) {
       await showError(e);
+    } finally {
+      saving = false;
     }
   }
 
@@ -128,7 +133,7 @@
       <div class="modal-foot">
         {#if editing}
           <button class="btn" onclick={() => (editing = null)}>{t.gen.back}</button>
-          <button class="btn primary" onclick={onSave}>{t.gen.save}</button>
+          <button class="btn primary" onclick={onSave} disabled={saving}>{t.gen.save}</button>
         {:else}
           <button class="btn" onclick={() => (editing = blank())}>{t.gen.addTemplate}</button>
           <button class="btn primary" onclick={() => (open = false)}>{t.gen.done}</button>

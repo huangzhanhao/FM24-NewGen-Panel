@@ -83,7 +83,7 @@ const zhCN: HelpContent = {
             '点「激活」才真正切档：旧档各组 config.xml 存回快照，新档快照恢复到对应头像包目录。已激活时按钮变灰。',
             '点「存档资料」区的 ＋ 新建 Profile：输入名称创建，建好即自动激活；同名档不能重建覆写。',
             '「删除当前 Profile」删除下拉选中的存档及全部组配置与映射备份；删除激活档会自动回到 No Profile。',
-            '点「头像包（组）」区的 ＋ 关联头像包根目录（其下应是 African、Asian 等种族子目录）；一个档可关联多组。点组名切换当前组，组条目显示 RTF 是否已设置；行内红色 × 删除该组。',
+            '点「头像包（组）」区的 ＋ 关联头像包根目录（其下应是 African、Asian 等种族子目录）；一个档可关联多组。点组名切换当前组，组条目显示 RTF / .fm 存档两个是否已设置的标记；行内「删除」按钮删除该组。',
             '关联、切换、设置 RTF、替换等写操作都需要先激活存档。',
           ],
         },
@@ -101,7 +101,7 @@ const zhCN: HelpContent = {
           kind: 'list',
           items: [
             '当前任务卡固定显示「头像包 / RTF 名单 / config.xml」三行路径。长路径默认显示尾部，悬停可看完整路径；未关联头像包时路径框为空、按钮置灰并提示原因。',
-            '检查完整性：按规则 json 的 FolderList 判定头像包属于标准一 / 标准二 / 标准三，或「无法识别」；缺失目录时可点「一键创建缺失目录」；多出的目录不会进入抽图池。切换组或切档后检查结果自动重置。',
+            '检查完整性：按规则 json 的 FolderList 判定头像包属于标准一 / 标准二 / 标准三，或「无法识别」；缺失目录时可点「一键创建缺失目录」；多出的目录不会进入抽图池。切换组后检查结果自动重置；切档后若组名相同则沿用上一份结论，建议重新检查。',
             '扫描头像：遍历头像包并缓存图片索引，摘要写入日志，同时记录目录签名；替换时优先复用缓存。',
             '选择RTF：挑选 FM 导出的 RTF；扫描RTF：立即解析并填充名单预览。浏览态下「选择RTF」置灰。',
             'config.xml 行：读取快照解析当前档的存档 XML 快照并在「快照预览」中展示映射；查看位置打开快照所在目录。两者都依赖快照文件已生成（执行替换后才有）。',
@@ -109,7 +109,7 @@ const zhCN: HelpContent = {
             '国籍对照表：维护三字码与各语言国籍全称、别名，支持新增语言；保存后下一次扫描 RTF、替换或提示词预览即生效。',
           ],
         },
-        { kind: 'note', text: '检查、扫描类操作不受浏览态限制；设置 RTF、关联头像包、替换等写操作需要先激活。' },
+        { kind: 'note', text: '浏览态只允许查看展示档信息与只读检查完整性；所有扫描、路径设置、补目录、替换均需先激活。' },
       ],
     },
     {
@@ -117,7 +117,7 @@ const zhCN: HelpContent = {
       title: '批量替换',
       summary: '三种模式、选项、两道确认与结果查看。',
       blocks: [
-        { kind: 'p', text: '在批量 / 单人头像替换台左栏选择模式与选项，点「替换头像」开始。执行前需要已激活档、已选头像包、已设置 RTF（顶栏 ② 状态点变绿）。' },
+        { kind: 'p', text: '在批量 / 单人头像替换台左栏选择模式与选项，点「替换头像」开始。执行前需要已激活档、已选头像包，以及非空名单缓存（扫描 RTF / 扫描 .fm 存档 / 读取运行中游戏，任一即可；顶栏 ② 状态点变绿）。' },
         {
           kind: 'table',
           head: ['模式', '含义'],
@@ -142,7 +142,7 @@ const zhCN: HelpContent = {
         {
           kind: 'list',
           items: [
-            '名单预览：最近一次解析结果，支持排序、搜索、分页与快速跳页；拓展名单可切换「拓展列」、按「随机人」筛选、勾选当前页球员「加入队列」、预览头像。存档资料台显示完整列集，替换台右栏默认精简列集。',
+            '名单预览：最近一次解析结果，支持排序、搜索、分页与快速跳页；拓展名单可切换「拓展列」、按「随机人」筛选、勾选当前筛选结果中的球员（跨页保留）「加入队列」、预览头像。存档资料台与替换台使用同一套列集。',
             '快照预览：展示「读取快照」解析出的映射列表，可按 UID 筛选，显示头像相对路径与缩略图。',
           ],
         },
@@ -181,7 +181,7 @@ const zhCN: HelpContent = {
           items: ['名单预览行尾「送生图」', '单人替换卡「送生图」', '档案卡内输入 UID 查询'],
         },
         { kind: 'p', text: '提示词模板：正文使用 {{变量|默认值}} 占位符，变量由球员档案自动填充。「管理模板」可新建 / 编辑 / 删除模板（内置 default 模板不可删除），可用变量胶囊点击插入光标处。负向提示词可选，模型不支持时仅记录不发送。' },
-        { kind: 'p', text: '参数区按当前模型能力显隐：尺寸 / 比例、张数、质量、Seed、采样步数、引导系数、智能改写、思考模式、水印、调用方式、输出格式。尺寸不合规或提示词超出模型上限时「生成图片」会禁用并给出原因；Ctrl+Enter 与点按按钮走同一链路。' },
+        { kind: 'p', text: '参数区按当前模型能力显隐：尺寸 / 比例、张数、质量、Seed、采样步数、引导系数、智能改写、思考模式、水印、调用方式、输出格式。尺寸不合规或提示词超出模型上限时「生成图片」会禁用并给出原因。' },
         { kind: 'p', text: '结果画廊同时显示本次会话结果与持久画廊记录。可灯箱查看大图、按原图参数「再生成」、另存为文件，或「保存并替换」。' },
         {
           kind: 'list',
@@ -191,14 +191,14 @@ const zhCN: HelpContent = {
             '生成图只存于会话临时目录 .imgtmp\\，每次启动清理；不手动保存或保存并替换就会丢失。gallery.json 跨会话保留记录，但图片被清理后只显示占位。',
           ],
         },
-        { kind: 'p', text: '批量队列：在名单预览勾选当前页球员后点「加入队列（N）」；AI 台底部队列坞常驻，顶栏 ③ 显示排队中 + 生成中数量角标。' },
+        { kind: 'p', text: '批量队列：在名单预览勾选当前筛选结果中的球员（跨页保留）后点「加入队列（N）」；AI 台底部队列坞常驻，顶栏 ③ 显示排队中 + 生成中数量角标。' },
         {
           kind: 'list',
           items: [
             '确认方式分手动确认 / 全自动。手动模式需逐条点队列行核对参数并点「确认」，未全部确认不能启动；全自动直接启动，收尾后把本批成功的图按 UID 整批一次写入 config.xml（每名球员取第一张，档/组与备份开关随启动固化）。本档在当前头像包还没有存档快照时照样生成，只是收尾不写入（图片保存在头像包的 _generated 目录，日志会提示）；先做一次替换后即可自动写入。',
             '启动前会确认任务数与费用；可只跑勾选条目，其余留在队列。',
             '运行中可取消：未提交的立即停止，已提交的等本次请求返回并保留结果（会产生费用）。',
-            '队列条目绑定入队时的「档 · 组」；队列运行中切档 / 切组 / 关联头像包 / 新建档会弹确认并取消未完成任务，空闲时的删除也会确认。',
+            '队列启动时按当时的「档 · 组」固定写入目标；队列运行中切档 / 切组 / 关联头像包 / 新建档会弹确认并取消未完成任务，空闲时的删除也会确认。',
             '队列是会话内存态，重开应用即空。',
           ],
         },
@@ -355,7 +355,7 @@ const zhCN: HelpContent = {
       id: 'faq-rules',
       title: '「规则配置」保存失败 / 「标准三规则无效」怎么办？',
       blocks: [
-        { kind: 'p', text: '保存与加载都会做结构校验：版本必须为 4；规则块键必须是国籍码或清单内目录名；每个块必须 0–10 全枚举；规则指向的目录必须在 FolderList 内；加权两列必须等长且全为正数。非法内容不会写盘。按提示修正，或删掉 data\\rules\\standardN.json 让程序重新导出出厂默认；加载失败会报错并指明路径，不会静默回退。' },
+        { kind: 'p', text: '保存与加载都会做结构校验：版本必须为 4；规则块键必须是国籍码或清单内目录名；规则指向的目录必须在 FolderList 内；加权两列必须等长且全为正数。块内缺码是合法的（会继续向下一级穿透），非数字码跳过并告警。非法内容不会写盘。按提示修正，或点「打开规则目录」后删掉对应的 standardN.json，让程序重新导出出厂默认；加载失败会报错并指明路径，不会静默回退。' },
       ],
     },
     {
@@ -404,14 +404,14 @@ const zhCN: HelpContent = {
       id: 'faq-queue-scope',
       title: '队列运行中切存档或切组会怎样？',
       blocks: [
-        { kind: 'p', text: '队列条目绑定入队时的「档 · 组」。队列运行中切档、切组、关联头像包、新建档，会弹一次确认，确认后取消未完成的生成任务并执行切换；取消则留在原作用域。删除档 / 组无论队列是否空闲都会确认（删除不可逆），运行中会把队列警告合并进同一个确认框。队列是会话内存态，重开应用即空。' },
+        { kind: 'p', text: '队列启动时按当时的「档 · 组」固定写入目标。队列运行中切档、切组、关联头像包、新建档，会弹一次确认，确认后取消未完成的生成任务并执行切换；取消则留在原作用域。删除档 / 组无论队列是否空闲都会确认（删除不可逆），运行中会把队列警告合并进同一个确认框。队列是会话内存态，重开应用即空。' },
       ],
     },
     {
       id: 'faq-ai-queue',
       title: '批量生成队列怎么用？',
       blocks: [
-        { kind: 'p', text: '在名单预览勾选当前页球员 → 点「加入队列（N）」；AI 台底部队列坞常驻，顶栏 ③ 显示数量角标。确认方式分手动确认 / 全自动：手动模式需逐条核对参数并点「确认」，未全部确认不能启动；全自动直接启动，收尾后把本批成功的图按 UID 整批一次写入 config.xml（每名球员取第一张）。可只跑勾选条目，其余留在队列；运行中可取消（未提交立即停止，已提交等返回并计费）；失败条目可重试，错误会按类别给出处置建议。' },
+        { kind: 'p', text: '在名单预览勾选当前筛选结果中的球员（跨页保留）→ 点「加入队列（N）」；AI 台底部队列坞常驻，顶栏 ③ 显示数量角标。确认方式分手动确认 / 全自动：手动模式需逐条核对参数并点「确认」，未全部确认不能启动；全自动直接启动，收尾后把本批成功的图按 UID 整批一次写入 config.xml（每名球员取第一张）。可只跑勾选条目，其余留在队列；运行中可取消（未提交立即停止，已提交等返回并计费）；失败条目可重试，错误会按类别给出处置建议。' },
       ],
     },
     {
@@ -502,7 +502,7 @@ const zhTW: HelpContent = {
             '點「啟用」才真正切檔：舊檔各組 config.xml 存回快照，新檔快照恢復到對應頭像包目錄。已啟用時按鈕變灰。',
             '點「存檔資料」區的 ＋ 新建 Profile：輸入名稱建立，建好即自動啟用；同名檔不能重建覆寫。',
             '「刪除目前 Profile」刪除下拉選中的存檔及全部組設定與對應備份；刪除啟用檔會自動回到 No Profile。',
-            '點「頭像包（組）」區的 ＋ 關聯頭像包根目錄（其下應是 African、Asian 等種族子目錄）；一個檔可關聯多組。點組名切換目前組，組條目顯示 RTF 是否已設定；列內紅色 × 刪除該組。',
+            '點「頭像包（組）」區的 ＋ 關聯頭像包根目錄（其下應是 African、Asian 等種族子目錄）；一個檔可關聯多組。點組名切換目前組，組條目顯示 RTF / .fm 存檔兩個是否已設定的標記；列內「刪除」按鈕刪除該組。',
             '關聯、切換、設定 RTF、替換等寫入操作都需要先啟用存檔。',
           ],
         },
@@ -520,7 +520,7 @@ const zhTW: HelpContent = {
           kind: 'list',
           items: [
             '目前任務卡固定顯示「頭像包 / RTF 名單 / config.xml」三列路徑。長路徑預設顯示尾端，懸停可看完整路徑；未關聯頭像包時路徑框為空、按鈕變灰並提示原因。',
-            '檢查完整性：按規則 json 的 FolderList 判定頭像包屬於標準一 / 標準二 / 標準三，或「無法辨識」；缺少目錄時可點「一鍵建立缺少目錄」；多出的目錄不會進入抽圖池。切換組或切檔後檢查結果自動重置。',
+            '檢查完整性：按規則 json 的 FolderList 判定頭像包屬於標準一 / 標準二 / 標準三，或「無法辨識」；缺少目錄時可點「一鍵建立缺少目錄」；多出的目錄不會進入抽圖池。切換組後檢查結果自動重置；切檔後若組名相同則沿用上一份結論，建議重新檢查。',
             '掃描頭像：走訪頭像包並快取圖片索引，摘要寫入日誌，同時記錄目錄簽章；替換時優先重用快取。',
             '選擇RTF：挑選 FM 匯出的 RTF；掃描RTF：立即解析並填充名單預覽。瀏覽狀態下「選擇RTF」變灰。',
             'config.xml 列：讀取快照解析目前檔的存檔 XML 快照並在「快照預覽」中展示對應；查看位置開啟快照所在目錄。兩者都依賴快照檔案已生成（執行替換後才有）。',
@@ -528,7 +528,7 @@ const zhTW: HelpContent = {
             '國籍對照表：維護三字碼與各語言國籍全稱、別名，支援新增語言；儲存後下一次掃描 RTF、替換或提示詞預覽即生效。',
           ],
         },
-        { kind: 'note', text: '檢查、掃描類操作不受瀏覽狀態限制；設定 RTF、關聯頭像包、替換等寫入操作需要先啟用。' },
+        { kind: 'note', text: '瀏覽狀態只允許查看展示檔資訊與唯讀檢查完整性；所有掃描、路徑設定、補目錄、替換均需先啟用。' },
       ],
     },
     {
@@ -536,7 +536,7 @@ const zhTW: HelpContent = {
       title: '批次替換',
       summary: '三種模式、選項、兩道確認與結果查看。',
       blocks: [
-        { kind: 'p', text: '在批次 / 單人頭像替換台左欄選擇模式與選項，點「替換頭像」開始。執行前需要已啟用檔、已選頭像包、已設定 RTF（頂欄 ② 狀態點變綠）。' },
+        { kind: 'p', text: '在批次 / 單人頭像替換台左欄選擇模式與選項，點「替換頭像」開始。執行前需要已啟用檔、已選頭像包，以及非空名單快取（掃描 RTF / 掃描 .fm 存檔 / 讀取執行中遊戲，任一即可；頂欄 ② 狀態點變綠）。' },
         {
           kind: 'table',
           head: ['模式', '含義'],
@@ -561,7 +561,7 @@ const zhTW: HelpContent = {
         {
           kind: 'list',
           items: [
-            '名單預覽：最近一次解析結果，支援排序、搜尋、分頁與快速跳頁；拓展名單可切換「拓展欄」、按「隨機人」篩選、勾選目前頁球員「加入佇列」、預覽頭像。存檔資料台顯示完整欄集，替換台右欄預設精簡欄集。',
+            '名單預覽：最近一次解析結果，支援排序、搜尋、分頁與快速跳頁；拓展名單可切換「拓展欄」、按「隨機人」篩選、勾選目前篩選結果中的球員（跨頁保留）「加入佇列」、預覽頭像。存檔資料台與替換台使用同一套欄集。',
             '快照預覽：展示「讀取快照」解析出的對應清單，可按 UID 篩選，顯示頭像相對路徑與縮圖。',
           ],
         },
@@ -600,7 +600,7 @@ const zhTW: HelpContent = {
           items: ['名單預覽列尾「送生圖」', '單人替換卡「送生圖」', '檔案卡內輸入 UID 查詢'],
         },
         { kind: 'p', text: '提示詞模板：正文使用 {{變數|預設值}} 佔位符，變數由球員檔案自動填充。「管理模板」可新建 / 編輯 / 刪除模板（內建 default 模板不可刪除），可用變數膠囊點擊插入游標處。負向提示詞可選，模型不支援時僅記錄不傳送。' },
-        { kind: 'p', text: '參數區按目前模型能力顯示或隱藏：尺寸 / 比例、張數、品質、Seed、取樣步數、引導係數、智慧改寫、思考模式、浮水印、呼叫方式、輸出格式。尺寸不合規或提示詞超出模型上限時「生成圖片」會停用並給出原因；Ctrl+Enter 與點按按鈕走同一流程。' },
+        { kind: 'p', text: '參數區按目前模型能力顯示或隱藏：尺寸 / 比例、張數、品質、Seed、取樣步數、引導係數、智慧改寫、思考模式、浮水印、呼叫方式、輸出格式。尺寸不合規或提示詞超出模型上限時「生成圖片」會停用並給出原因。' },
         { kind: 'p', text: '結果畫廊同時顯示本次工作階段結果與持久畫廊記錄。可燈箱查看大圖、按原圖參數「再生成」、另存為檔案，或「儲存並替換」。' },
         {
           kind: 'list',
@@ -610,14 +610,14 @@ const zhTW: HelpContent = {
             '生成圖只存於工作階段暫存目錄 .imgtmp\\，每次啟動清理；不手動儲存或儲存並替換就會遺失。gallery.json 跨工作階段保留記錄，但圖片被清理後只顯示佔位。',
           ],
         },
-        { kind: 'p', text: '批次佇列：在名單預覽勾選目前頁球員後點「加入佇列（N）」；AI 台底部佇列塢常駐，頂欄 ③ 顯示排隊中 + 生成中數量角標。' },
+        { kind: 'p', text: '批次佇列：在名單預覽勾選目前篩選結果中的球員（跨頁保留）後點「加入佇列（N）」；AI 台底部佇列塢常駐，頂欄 ③ 顯示排隊中 + 生成中數量角標。' },
         {
           kind: 'list',
           items: [
             '確認方式分手動確認 / 全自動。手動模式需逐筆點佇列列核對參數並點「確認」，未全部確認不能啟動；全自動直接啟動，收尾後把本批成功的圖按 UID 整批一次寫入 config.xml（每名球員取第一張，檔/組與備份開關隨啟動固化）。本檔在當前頭像包還沒有存檔快照時照樣生成，只是收尾不寫入（圖片保存在頭像包的 _generated 目錄，日誌會提示）；先做一次替換後即可自動寫入。',
             '啟動前會確認任務數與費用；可只跑勾選項目，其餘留在佇列。',
             '執行中可取消：未提交的立即停止，已提交的等本次請求返回並保留結果（會產生費用）。',
-            '佇列項目綁定入佇列時的「檔 · 組」；佇列執行中切檔 / 切組 / 關聯頭像包 / 新建檔會彈確認並取消未完成任務，閒置時的刪除也會確認。',
+            '佇列啟動時按當時的「檔 · 組」固定寫入目標；佇列執行中切檔 / 切組 / 關聯頭像包 / 新建檔會彈確認並取消未完成任務，閒置時的刪除也會確認。',
             '佇列是工作階段記憶體狀態，重開應用即空。',
           ],
         },
@@ -774,7 +774,7 @@ const zhTW: HelpContent = {
       id: 'faq-rules',
       title: '「規則設定」儲存失敗 / 「標準三規則無效」怎麼辦？',
       blocks: [
-        { kind: 'p', text: '儲存與載入都會做結構驗證：版本必須為 4；規則區塊鍵必須是國籍碼或清單內目錄名；每個區塊必須 0–10 全枚舉；規則指向的目錄必須在 FolderList 內；加權兩欄必須等長且全為正數。非法內容不會寫入磁碟。按提示修正，或刪掉 data\\rules\\standardN.json 讓程式重新匯出出廠預設；載入失敗會報錯並指明路徑，不會靜默回退。' },
+        { kind: 'p', text: '儲存與載入都會做結構驗證：版本必須為 4；規則區塊鍵必須是國籍碼或清單內目錄名；規則指向的目錄必須在 FolderList 內；加權兩欄必須等長且全為正數。區塊內缺碼是合法的（會繼續往下一級穿透），非數字碼跳過並告警。非法內容不會寫入磁碟。按提示修正，或點「開啟規則目錄」後刪掉對應的 standardN.json，讓程式重新匯出出廠預設；載入失敗會報錯並指明路徑，不會靜默回退。' },
       ],
     },
     {
@@ -823,14 +823,14 @@ const zhTW: HelpContent = {
       id: 'faq-queue-scope',
       title: '佇列執行中切存檔或切組會怎樣？',
       blocks: [
-        { kind: 'p', text: '佇列項目綁定入佇列時的「檔 · 組」。佇列執行中切檔、切組、關聯頭像包、新建檔，會彈一次確認，確認後取消未完成的生成任務並執行切換；取消則留在原作用域。刪除檔 / 組無論佇列是否閒置都會確認（刪除不可逆），執行中會把佇列警告合併進同一個確認框。佇列是工作階段記憶體狀態，重開應用即空。' },
+        { kind: 'p', text: '佇列啟動時按當時的「檔 · 組」固定寫入目標。佇列執行中切檔、切組、關聯頭像包、新建檔，會彈一次確認，確認後取消未完成的生成任務並執行切換；取消則留在原作用域。刪除檔 / 組無論佇列是否閒置都會確認（刪除不可逆），執行中會把佇列警告合併進同一個確認框。佇列是工作階段記憶體狀態，重開應用即空。' },
       ],
     },
     {
       id: 'faq-ai-queue',
       title: '批次生成佇列怎麼用？',
       blocks: [
-        { kind: 'p', text: '在名單預覽勾選目前頁球員 → 點「加入佇列（N）」；AI 台底部佇列塢常駐，頂欄 ③ 顯示數量角標。確認方式分手動確認 / 全自動：手動模式需逐筆核對參數並點「確認」，未全部確認不能啟動；全自動直接啟動，收尾後把本批成功的圖按 UID 整批一次寫入 config.xml（每名球員取第一張）。可只跑勾選項目，其餘留在佇列；執行中可取消（未提交立即停止，已提交等返回並計費）；失敗項目可重試，錯誤會按類別給出處置建議。' },
+        { kind: 'p', text: '在名單預覽勾選目前篩選結果中的球員（跨頁保留）→ 點「加入佇列（N）」；AI 台底部佇列塢常駐，頂欄 ③ 顯示數量角標。確認方式分手動確認 / 全自動：手動模式需逐筆核對參數並點「確認」，未全部確認不能啟動；全自動直接啟動，收尾後把本批成功的圖按 UID 整批一次寫入 config.xml（每名球員取第一張）。可只跑勾選項目，其餘留在佇列；執行中可取消（未提交立即停止，已提交等返回並計費）；失敗項目可重試，錯誤會按類別給出處置建議。' },
       ],
     },
     {
@@ -921,7 +921,7 @@ const en: HelpContent = {
             'Click Activate to switch: each old group config.xml is saved back to its snapshot and the new profile snapshots are restored into its pack folders. The button is disabled while the profile is active.',
             'Click + in the Profiles area to create a profile. It is activated immediately. Existing names cannot be overwritten.',
             'Delete Current Profile removes the selected profile with all group configs and snapshot backups. Deleting the active profile returns to No Profile.',
-            'Click + in the Face Packs (Groups) area to link a pack root (it should contain race folders such as African and Asian). One profile can link several groups. Click a group name to switch; each row shows whether an RTF is set, and the red × deletes the group.',
+            'Click + in the Face Packs (Groups) area to link a pack root (it should contain race folders such as African and Asian). One profile can link several groups. Click a group name to switch; each row shows whether an RTF and a .fm save are set, and the inline Delete button removes the group.',
             'Linking, switching, setting an RTF, and replacing all require an active profile.',
           ],
         },
@@ -939,7 +939,7 @@ const en: HelpContent = {
           kind: 'list',
           items: [
             'The task card shows three paths: face pack, RTF list, and config.xml. Long paths show their tail; hover for the full path. Without a linked pack the fields are empty and buttons are disabled with a reason.',
-            'Check integrity compares pack folders with the rule FolderList and classifies the pack as standard 1, 2, 3, or unrecognized. Missing folders can be created in one click; extra folders never enter the draw pool. Switching group or profile resets the result.',
+            'Check integrity compares pack folders with the rule FolderList and classifies the pack as standard 1, 2, 3, or unrecognized. Missing folders can be created in one click; extra folders never enter the draw pool. Switching group resets the result; switching profile keeps the previous result when the group name is unchanged, so re-check is recommended.',
             'Scan faces walks the pack, caches a picture index, logs a summary, and records a directory signature. Replacing reuses this cache when possible.',
             'Choose RTF picks an FM export. Scan RTF parses it immediately and fills the roster preview. Choose RTF is disabled while browsing.',
             'The config.xml row offers Read Snapshot, which parses the current profile snapshot XML into the Snapshot preview, and Show Location, which opens the snapshot folder. Both need a snapshot file, which exists after a replace run.',
@@ -947,7 +947,7 @@ const en: HelpContent = {
             'Nationalities maintains three-letter codes, full names and aliases per language, and lets you add languages. Saving applies to the next RTF scan, replace run, or prompt preview.',
           ],
         },
-        { kind: 'note', text: 'Checks and scans work while browsing. Setting an RTF, linking a pack, and replacing require activation.' },
+        { kind: 'note', text: 'While browsing you can only view the displayed profile and run read-only integrity checks. Scanning, path settings, creating missing folders, and replacing all require activation.' },
       ],
     },
     {
@@ -955,7 +955,7 @@ const en: HelpContent = {
       title: 'Batch replace',
       summary: 'Three modes, options, two confirmations, and results.',
       blocks: [
-        { kind: 'p', text: 'Choose a mode and options in the replace workbench, then click Replace Faces. You need an active profile, a selected pack, and an RTF (top bar status ② turns green).' },
+        { kind: 'p', text: 'Choose a mode and options in the replace workbench, then click Replace Faces. You need an active profile, a selected pack, and a non-empty roster cache (scan an RTF, scan a .fm save, or read the running game — any one works; top bar status ② turns green).' },
         {
           kind: 'table',
           head: ['Mode', 'Meaning'],
@@ -980,7 +980,7 @@ const en: HelpContent = {
         {
           kind: 'list',
           items: [
-            'Roster preview: the last parsed list with sorting, search, paging and quick jumps. Extended lists can show extended columns, filter newgens, add the current page to the AI queue, and preview faces. The archive bench shows the full column set; the replace bench defaults to a compact set.',
+            'Roster preview: the last parsed list with sorting, search, paging and quick jumps. Extended lists can show extended columns, filter newgens, add the selected players from the current filter (kept across pages) to the AI queue, and preview faces. The archive bench and the replace bench use the same column set.',
             'Snapshot preview: mappings parsed by Read Snapshot, filterable by UID, with face paths and thumbnails.',
           ],
         },
@@ -1019,7 +1019,7 @@ const en: HelpContent = {
           items: ['Send to AI at the end of a roster row', 'Send to AI on the single replace card', 'Type a UID in the player card'],
         },
         { kind: 'p', text: 'Prompt templates use {{variable|default}} placeholders filled from the player data. Manage Templates creates, edits, and deletes templates (the built-in default cannot be deleted). Click a variable chip to insert it at the caret. Negative prompts are optional and are only logged, not sent, when the model does not support them.' },
-        { kind: 'p', text: 'Parameters show or hide based on model capabilities: size / ratio, count, quality, seed, steps, guidance, prompt rewriting, thinking mode, watermark, call mode, and output format. Generate is disabled with an explanation when the size is invalid or the prompt exceeds the model limit. Ctrl+Enter uses the same path as the button.' },
+        { kind: 'p', text: 'Parameters show or hide based on model capabilities: size / ratio, count, quality, seed, steps, guidance, prompt rewriting, thinking mode, watermark, call mode, and output format. Generate is disabled with an explanation when the size is invalid or the prompt exceeds the model limit.' },
         { kind: 'p', text: 'The gallery shows this session\'s results and persistent records. Open a lightbox, regenerate with the original parameters, save as a file, or Save and Replace.' },
         {
           kind: 'list',
@@ -1193,7 +1193,7 @@ const en: HelpContent = {
       id: 'faq-rules',
       title: 'Rules saving fails, or "invalid standard 3 rules". What now?',
       blocks: [
-        { kind: 'p', text: 'Saving and loading both validate structure: version must be 4; rule-block keys must be nationality codes or folders in the list; each block must enumerate 0–10; rules may only point to folders in the FolderList; and the weighted columns must be equal length and all positive. Invalid content is never written. Fix the message, or delete data\\rules\\standardN.json so the app re-exports the default. Loading failures report the path instead of silently falling back.' },
+        { kind: 'p', text: 'Saving and loading both validate structure: version must be 4; rule-block keys must be nationality codes or folders in the list; rules may only point to folders in the FolderList; and the weighted columns must be equal length and all positive. Missing codes inside a block are legal (the lookup falls through to the next level), and non-numeric codes are skipped with a warning. Invalid content is never written. Fix the message, or use Open rules folder and delete the matching standardN.json so the app re-exports the default. Loading failures report the path instead of silently falling back.' },
       ],
     },
     {

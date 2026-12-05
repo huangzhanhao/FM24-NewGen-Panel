@@ -141,7 +141,7 @@
     return s.replace("*", "×");
   }
 
-  /** 质量分段：值取模型声明的 qualities，中文映射展示（值仍发英文）。 */
+  /** 质量下拉：值取模型声明的 qualities，中文映射展示（值仍发英文）。 */
   const QUALITY_LABELS: Record<string, string> = {
     auto: t.gen.qualityAuto,
     low: t.gen.qualityLow,
@@ -652,21 +652,18 @@
             </div>
           {/if}
           {#if caps?.supportsQuality}
-            <!-- 质量分段：与其余参数同流排布，折行时整字段一起走 -->
+            <!-- 质量：与比例/尺寸同款下拉，宽度按当前选项内容自适应 -->
             <div class="gfield f-quality">
-              <span class="g-label">{t.gen.quality}</span>
-              <div class="seg3" role="group" aria-label={t.gen.quality}>
+              <label for="ig-quality">{t.gen.quality}</label>
+              <select
+                id="ig-quality"
+                value={imageaiStore.quality}
+                onchange={(e) => (imageaiStore.quality = e.currentTarget.value)}
+              >
                 {#each qualityOptions as q (q)}
-                  <button
-                    type="button"
-                    class:active={imageaiStore.quality === q}
-                    aria-pressed={imageaiStore.quality === q}
-                    onclick={() => (imageaiStore.quality = q)}
-                  >
-                    {QUALITY_LABELS[q] ?? q}
-                  </button>
+                  <option value={q}>{QUALITY_LABELS[q] ?? q}</option>
                 {/each}
-              </div>
+              </select>
             </div>
           {/if}
           {#if caps?.supportsOutputFormat}
@@ -824,11 +821,9 @@
   .queue-confirm {
     display: block;
     width: 100%;
-    margin-top: var(--sp-3);
   }
   /* 手动模式但还没选中行：一行 --fs-xs 引导，贴在本卡表单上方（与下方文字行同一条左缘） */
   .queue-edit-hint {
-    margin: 0 0 var(--sp-2);
     padding: 0 var(--sp-4);
     font-size: var(--fs-xs);
     color: var(--text-3);
@@ -844,7 +839,6 @@
     gap: var(--sp-2);
     height: var(--control-h);
     padding: 0 var(--sp-1) 0 var(--sp-4);
-    margin-bottom: var(--sp-3);
     border: 1px solid var(--hairline-2);
     border-radius: var(--radius-md);
     background: var(--bg-inset);
@@ -885,7 +879,6 @@
     align-items: center;
     gap: var(--sp-3);
     padding: 0 var(--sp-4);
-    margin-bottom: var(--sp-1);
   }
   .field-label {
     color: var(--text-2);
@@ -943,7 +936,6 @@
     gap: var(--sp-2);
     width: 100%;
     padding: 0 var(--sp-4);
-    margin-top: var(--sp-3);
     background: none;
     border: none;
     color: var(--text-3);
@@ -980,9 +972,6 @@
     border-radius: var(--radius-circle);
     background: var(--accent);
   }
-  .neg-area {
-    margin-top: var(--sp-2);
-  }
   /* 调用方式行：位于参数区之上、与参数同族的「标签 + 控件」一行式；纯文字行，缩进 --sp-4。
      仅支持异步的模型（supportsAsync）才渲染本行，控件可选可用 */
   .call-row {
@@ -990,7 +979,6 @@
     align-items: center;
     gap: var(--sp-2);
     padding: 0 var(--sp-4);
-    margin-top: var(--sp-3);
   }
   .call-row select {
     flex: none;
@@ -1001,12 +989,11 @@
   /* 无底色 / 无描边 / 无分组标题（用户要求去掉内层拆分），也**不加横向内边距**：
      本层第一个元素是画幅盒，它的外沿要和上方文本域的外沿齐平（都在卡内容边），
      加内边距等于把画幅盒相对输入框缩进 10px。盒内的画幅帧只管在盒里按比例居中。
-     上边距取 --sp-3：与负向条、调用方式行同一档 8px 节奏 */
+     纵向间距统一由卡内 gap + 直接子项 margin 承担 */
   .canvas {
     display: flex;
     flex-direction: column;
     gap: var(--sp-3);
-    margin-top: var(--sp-3);
   }
 
   /* ---- 画幅/参数两栏：画幅帧左栏独立，参数右栅格 ----------------------------------------------------------------- */
@@ -1114,7 +1101,7 @@
     min-width: 0;
   }
   /* 字段流：横向排布、可折行；字段内部始终 label 与控件同行（折行只发生在字段之间）。
-     行距取 --sp-4（10px）而非 --sp-3（8px）：控件高 30px（质量分段更高），
+     行距取 --sp-4（10px）而非 --sp-3（8px）：控件高 30px，
      8px 折行时上下两行几乎贴死，读不出是两组字段。列距 --sp-5（12px）不变 */
   .gfields {
     display: flex;
@@ -1258,30 +1245,13 @@
     cursor: not-allowed;
   }
 
-  /* 质量分段：与比例/尺寸/张数/Seed 同列。
-     【等高】全局 .seg3 是弹窗用的宽松档（padding 3px + 按钮 padding 6px + 13px 文字 ≈ 37px），
-     比输入框的 --control-h(30px) 高 7px，排在同一行时上下都不齐。
-     这里只在画幅面板内压平：外层固定 control-h、内边距收到 2px、按钮竖向 padding 归 0
-     改由 align-items 撑满 —— 不动全局 .seg3，弹窗里仍是宽松档。
-     【宽度】外层与 .seg3 都 flex:none + 定宽：全局 button 已是 flex:1，
-     外层再给弹性会让四个按钮最小内容宽叠加超过右栏，把整字段挤成独占一行。 */
+  /* 质量：与比例/尺寸同款下拉，宽度按内容自适应，不参与参数流的挤压 */
   .f-quality {
     flex: none;
   }
-  .f-quality .seg3 {
+  .f-quality select {
     flex: none;
-    width: 296px;
-    height: var(--control-h);
-    padding: 2px;
-    align-items: stretch;
-  }
-  /* 按钮撑满 .seg3 内腔（padding 归 0，高度由 stretch 给），文字垂直居中由 .seg3 的
-     align-items:stretch + 按钮自身 flex 布局保证 */
-  .f-quality .seg3 button {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0 var(--sp-4);
+    width: auto;
   }
 
   /* ===================== 响应式：窄栏两栏降为单栏 ================================================================= */

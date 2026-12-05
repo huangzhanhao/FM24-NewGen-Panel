@@ -17,6 +17,7 @@
   import ResultGallery from "./ResultGallery.svelte"; // 结果画廊/灯箱：onregenerate 回调
   import {
     clearResults,
+    ensureGalleryLoaded,
     generate,
     imageaiStore,
     loadImageState,
@@ -98,15 +99,25 @@
 
   onMount(() => {
     if (!imageaiStore.config) void loadImageState().catch(showError);
+    // 已配置时 loadImageState 会早退（hydrated && config），而首次 get_gallery 失败后
+    // galleryLoaded 仍为 false：必须在这里补一次，否则切走再回台持久画廊一直空。
+    else void ensureGalleryLoaded().catch(() => {});
   });
 
   /** meta（同参重生）：结果卡「再生成」传入该图记录的 {size, seed} 按原参重出；
    *  CTA 与内联重试不传 meta，用工作台当前值。 */
   async function onGenerate(meta?: { size: string; seed: string }) {
-    // 禁用态统一在入口拦截：快捷键（Ctrl+Enter）与数据源卡回调会绕过按钮 disabled，
-    // 必须与主 CTA 同条件。带 meta 的「再生成」用原图尺寸，只在生成中/队列占用/核对中拦截，
-    // 不受当前 sizeError 影响。
-    if (queueTask || imageaiStore.generating || queueEditLock || (!meta && genDisabled)) return;
+    // 禁用态统一在入口拦截：数据源卡回调会绕过按钮 disabled，必须与主 CTA 同条件。
+    // 带 meta 的「再生成」用原图尺寸，只在生成中/队列占用/核对中拦截，不受当前 sizeError 影响；
+    // 但提示词超限与尺寸无关（发的是当前表单的提示词），任何入口都必须拦。
+    if (
+      queueTask ||
+      imageaiStore.generating ||
+      queueEditLock ||
+      (!meta && genDisabled) ||
+      imageaiStore.promptOver
+    )
+      return;
     genError = "";
     try {
       await generate(meta);
@@ -199,7 +210,7 @@
     </div>
 
     <div class="wb-right">
-      <!-- 生成设置（内容 + 画幅两区）；模板管理弹窗由本父级持有开关状态；Ctrl+Enter 走同一 onGenerate -->
+      <!-- 生成设置（内容 + 画幅两区）；模板管理弹窗由本父级持有开关状态 -->
       <GenSettingsCard onopentemplates={() => (templateOpen = true)} />
 
       <button
@@ -415,8 +426,10 @@
   .res-count {
     margin-left: var(--sp-3);
     font-size: var(--fs-sm);
-    font-weight: 400;
-    color: var(--text-3);
+    /* 张数是关键信息：不能用最低对比色（--text-3 对 --bg-raised 约 3.23:1）承载，
+       07 §8.3 要求人数/进度/失败数用 semibold。 */
+    font-weight: var(--fw-semibold);
+    color: var(--text-2);
     font-family: var(--mono);
   }
 
@@ -480,11 +493,11 @@
     }
   }
 
-  /* ---------- 响应式：≤1024 单栏堆叠 ----------
+  /* ---------- 响应式：≤1100 单栏堆叠（与替换台 .wb-write 的断点一致） ----------
      不能沿用 grid 单列：grid 自动行高在定高滚动容器里会把内部 flex:1 1 0 的子列
      （QueueDock/结果卡）折叠成 0 高，配合自然高直接与下一行视觉重叠。
      改 flex 列 + 两列自然高；滚动仍统一归页面层（与宽屏同一条路径）。 */
-  @media (max-width: 1024px) {
+  @media (max-width: 1100px) {
     .wb-grid {
       display: flex;
       flex-direction: column;

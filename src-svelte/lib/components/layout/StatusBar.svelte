@@ -23,11 +23,14 @@
   const shown = $derived(showTask ? task : appStore.progress);
   // 状态文字：任务在跑 → 任务名；替换中 → 后端阶段文案；否则按有无选中组显示就绪/未选头像包。
   // 任务跑完后文字回到「就绪」、进度条停在 100%，即「● 就绪 ▬▬▬ 100%」
+  // 文字与进度条必须同源：替换中一律讲替换（即使轻量任务仍在跑），否则会出现
+  // 「进度条讲替换、文字讲扫描」。但「刚跑完的 100%」不是运行态——文字照旧回「就绪」，
+  // 与 taskRunning 的判据区分开，避免 20 秒停留期内状态栏一直报着任务名。
   const status = $derived(
-    appStore.taskRunning
-      ? task.status
-      : replacing
-        ? appStore.progress.status
+    replacing
+      ? appStore.progress.status
+      : appStore.taskRunning
+        ? task.status
         : snap?.currentGroup
           ? t.status.ready
           : t.status.noGroup,

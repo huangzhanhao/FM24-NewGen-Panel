@@ -13,6 +13,7 @@
   import { ui } from "../../stores/ui.svelte";
   import { t } from "../../text";
   import Icon from "../../ui/Icon.svelte";
+  import { showError } from "../../ui/dialog";
   import type { LogLine } from "../../types";
 
   // 抽屉打开期间，过滤条件变化才从 Rust 环形缓冲重查（前端缓冲只承接 log:batch 增量）
@@ -35,7 +36,7 @@
     }
     if (key === syncedKey) return;
     syncedKey = key;
-    void reloadLogs();
+    void reloadLogs().catch(showError); // 回查失败要报出来，否则用户以为是「没有日志」
   });
 
   let vlist = $state<VListHandle>();

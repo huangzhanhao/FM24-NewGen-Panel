@@ -112,12 +112,16 @@
     <div class="seg3 help-tabs" role="tablist">
       <button
         role="tab"
+        id="help-tab-tutorial"
+        aria-controls="help-panel"
         aria-selected={tab === "tutorial"}
         class:active={tab === "tutorial"}
         onclick={() => onTabChange("tutorial")}>{t.help.tutorialTab}</button
       >
       <button
         role="tab"
+        id="help-tab-faq"
+        aria-controls="help-panel"
         aria-selected={tab === "faq"}
         class:active={tab === "faq"}
         onclick={() => onTabChange("faq")}>{t.help.faqTab}</button
@@ -149,11 +153,21 @@
     </div>
   </header>
 
-  <div class="help-body">
+  <div
+    class="help-body"
+    id="help-panel"
+    role="tabpanel"
+    aria-labelledby={tab === "tutorial" ? "help-tab-tutorial" : "help-tab-faq"}
+  >
     <nav class="help-nav" aria-label={t.help.title}>
       {#each filtered as entry (entry.id)}
         {@const n = entries.findIndex((e) => e.id === entry.id) + 1}
-        <button class="nav-item" class:current={activeId === entry.id} onclick={() => jumpTo(entry.id)}>
+        <button
+          class="nav-item"
+          class:current={activeId === entry.id}
+          aria-current={activeId === entry.id ? "location" : undefined}
+          onclick={() => jumpTo(entry.id)}
+        >
           <span class="nav-num">{String(n).padStart(2, "0")}</span>
           <span class="nav-label">{@render hl(entry.title)}</span>
         </button>
@@ -224,7 +238,7 @@
   </div>
 
   <footer class="help-foot">
-    <span>{t.help.resultCount(filtered.length, entries.length)}</span>
+    <span role="status" aria-live="polite">{t.help.resultCount(filtered.length, entries.length)}</span>
     <span>{t.help.searchHint}</span>
   </footer>
 </div>

@@ -9,15 +9,21 @@
   import {
     imageaiStore,
     queueCancel,
-  } from "../../stores/imageai.svelte"; // 队列运行中的作用域切换护栏
+    writeBusy,
+  } from "../../stores/imageai.svelte"; // 队列运行中的作用域切换护栏 + 写盘忙碌单点
   import { ui, setLang, toggleTheme, type Lang } from "../../stores/ui.svelte";
   import { openHelpWindow } from "../../helpWindow";
   import Icon from "../../ui/Icon.svelte";
+  import RuleEditor from "../setup/RuleEditor.svelte";
+  import NationalityEditor from "../setup/NationalityEditor.svelte";
   // Vite 静态资源导入：打包后是带哈希的图片 URL（app-icon.png 在项目根）
   import brandLogo from "../../../../app-icon.png";
 
   // 语言菜单的 details 元素：选中语言后必须手动收起（原生开合不会随选项点击关闭）
   let langMenu = $state<HTMLDetailsElement | null>(null);
+  // 全局配置对话框实例：规则配置 + 国籍对照表
+  let ruleEditor = $state<{ openEditor: () => void } | null>(null);
+  let nationalityEditor = $state<{ openEditor: () => void } | null>(null);
   function pickLang(lang: Lang) {
     setLang(lang);
     langMenu?.removeAttribute("open");
@@ -30,7 +36,7 @@
 
   // 展示态统一取自 store getter（核心规则单点维护）
   const snap = $derived(appStore.displaySnapshot);
-  const busy = $derived(appStore.busy);
+  const busy = $derived(writeBusy());
   const browseMode = $derived(appStore.browseMode);
   // selectedIsActive：下拉选中项是否就是当前激活档（激活按钮灰/蓝态的依据）
   const selectedIsActive = $derived(
@@ -47,6 +53,7 @@
     const name = newProfileName.trim();
     if (!name) return;
     if (!(await confirmScopeChange())) return;
+    invalidatePreview(); // 作用域要变了：在途预览结果作废
     try {
       await applySnapshot(await api.createProfile(name));
       appStore.selectedProfile = name; // 新建即激活，下拉选中项同步
@@ -61,6 +68,14 @@
   /** 下拉选择 = 仅浏览（组列表/当前任务卡随选中项刷新展示），不切换后端当前档，
    *  要点「激活」才真正切换；预览失败时把下拉选中项回退 */
   let previewToken = 0; // 预览令牌：连点下拉时先发的响应不能盖掉后选的档
+
+  /** 任何作用域命令（激活/新建/删除/关联/切组）发出前调用：让在途预览失效。
+   *  否则旧 preview_profile 晚于作用域命令返回，仍能通过令牌校验回写 profilePreview，
+   *  使下拉、展示快照与真实激活态三者互相矛盾。 */
+  function invalidatePreview() {
+    previewToken++;
+  }
+
   async function onSelectChange() {
     const target = profileSelect?.value;
     const prev = appStore.selectedProfile;
@@ -76,7 +91,13 @@
     } catch (e) {
       if (token !== previewToken) return; // 已被更新的预览取代：这条错也不再打扰用户
       appStore.selectedProfile = prev;
-      appStore.profilePreview = null;
+      // 【不清空有效预览】清 null 会让 displaySnapshot 回落到激活档：下拉显示 B、展示却是 A。
+      // 只有当手上那份预览确实属于 prev 时保留，否则才回落到激活档。
+      const keep = appStore.profilePreview;
+      appStore.profilePreview =
+        keep && keep.currentProfile === prev && prev !== appStore.snapshot?.currentProfile
+          ? keep
+          : null;
       await showError(e);
     }
   }
@@ -96,7 +117,9 @@
     // 后端正在写 config.xml/快照（批量替换或「全自动」收尾替换）：任何切档/切组/关联都会
     // 与写盘串档。后端同样持锁拒绝，这里提前给出可读提示，不让人点了没反应。
     // queueAutoReplacing 覆盖事件刚发出、快照尚未刷新到 replacing 的空窗。
-    if (appStore.busy || imageaiStore.queueAutoReplacing) {
+    // taskRunning 覆盖扫描 / 检查 / 读快照：这些命令的返回值会回填「当前作用域」的状态，
+    // 中途切档会把旧作用域的结果记到新档上（SetupCard 侧还有 await 后比对作为纵深防御）。
+    if (appStore.busy || appStore.taskRunning || imageaiStore.queueAutoReplacing) {
       await message(t.sidebar.scopeBusy, { title: t.dialog.warning });
       return false;
     }
@@ -124,6 +147,7 @@
     const target = appStore.selectedProfile;
     if (!target || target === (appStore.snapshot?.currentProfile ?? "")) return;
     if (!(await confirmScopeChange())) return;
+    invalidatePreview(); // 作用域要变了：在途预览结果作废
     try {
       await applySnapshot(await api.switchProfile(target));
       appStore.profilePreview = null; // 激活后展示与激活态一致
@@ -143,11 +167,15 @@
       askWhenIdle: true,
     });
     if (!ok) return;
+    invalidatePreview(); // 作用域要变了：在途预览结果作废
+    const token = ++previewToken; // 删档后这次预览也要认牌：期间用户再选档它就过期了
     try {
       await applySnapshot(await api.deleteProfile(target));
       // 下拉固定切回 No Profile 并预览其（空）资料；其他存档的激活状态不受影响
       appStore.selectedProfile = "No Profile";
-      appStore.profilePreview = await api.previewProfile("No Profile");
+      const preview = await api.previewProfile("No Profile");
+      // 过期就不回写：否则会把用户刚选中的档的预览覆盖成 No Profile，下拉与展示再次分家
+      if (token === previewToken) appStore.profilePreview = preview;
     } catch (e) {
       await showError(e);
     }
@@ -161,6 +189,7 @@
     });
     if (typeof dir === "string") {
       if (!(await confirmScopeChange())) return;
+      invalidatePreview(); // 关联即切组：在途预览结果作废
       try {
         await applySnapshot(await api.selectImageDirectory(dir));
       } catch (e) {
@@ -172,6 +201,7 @@
   /** 选中某个已有组（切为当前组） */
   async function selectGroup(imgDir: string) {
     if (!(await confirmScopeChange())) return;
+    invalidatePreview(); // 切组：在途预览结果作废
     try {
       await applySnapshot(await api.setCurrentGroup(imgDir));
     } catch (e) {
@@ -187,6 +217,7 @@
       askWhenIdle: true,
     });
     if (!ok) return;
+    invalidatePreview(); // 删组：在途预览结果作废
     try {
       await applySnapshot(await api.deleteGroup(imgDir));
     } catch (e) {
@@ -223,13 +254,27 @@
   <section>
     <div class="side-head">
       <span>{t.sidebar.profileSection}</span>
-      <button
-        class="icon-btn"
-        use:tip={t.sidebar.newProfileBtn}
-        onclick={() => (creating = !creating)}
-      >
-        <Icon name="plus" />
-      </button>
+      {#if appStore.selectedProfile === "No Profile"}
+        <!-- 空状态：强调色 CTA，点击直接展开新建输入行 -->
+        <button
+          class="btn sm primary"
+          onclick={() => (creating = true)}
+          use:tip={t.sidebar.newProfileBtn}
+        >
+          <Icon name="plus" />
+          {t.sidebar.newProfileBtn}
+        </button>
+      {:else}
+        <!-- 非空态：轻量 ghost 按钮 -->
+        <button
+          class="btn sm"
+          onclick={() => (creating = !creating)}
+          use:tip={t.sidebar.newProfileBtn}
+        >
+          <Icon name="plus" />
+          {t.sidebar.newProfileBtn}
+        </button>
+      {/if}
     </div>
     {#if creating}
       <div class="row">
@@ -301,12 +346,13 @@
       <span>{t.sidebar.groupSection}</span>
       <!-- 组操作仅对激活档可用：忙碌或浏览态时禁用 -->
       <button
-        class="icon-btn"
+        class="btn sm"
         use:tip={browseMode ? t.sidebar.linkBrowseHint : t.sidebar.linkNewHint}
         onclick={linkFacepack}
         disabled={busy || !hasProfile}
       >
         <Icon name="plus" />
+        {t.sidebar.linkBtn}
       </button>
     </div>
     {#if snap && snap.groups.length > 0}
@@ -314,7 +360,7 @@
         <!-- 以目录为键；current 高亮当前组 -->
         {#each snap.groups as g (g.imgDir)}
           <li class:current={snap.currentGroup === g.imgDir}>
-            <!-- 点组名切为当前组，浏览态禁用（切组写后端当前档）；title 给完整路径，g-rtf 标 RTF -->
+            <!-- 点组名切为当前组，浏览态禁用（切组写后端当前档）；title 给完整路径 -->
             <button
               class="group-item"
               onclick={() => selectGroup(g.imgDir)}
@@ -322,29 +368,50 @@
               use:tip={browseMode ? t.sidebar.selectGroupBrowseHint : g.imgDir}
             >
               <span class="g-name">{basename(g.imgDir)}</span>
-              <span class="g-rtf" class:ok={!!g.rtf}
-                >{g.rtf ? t.sidebar.rtfSet : t.sidebar.rtfUnset}</span
-              >
-              <span class="g-rtf" class:ok={!!g.fm}
-                >{g.fm ? t.sidebar.fmSet : t.sidebar.fmUnset}</span
-              >
+              <span class="g-tags">
+                <span class="g-rtf" class:ok={!!g.rtf}
+                  >{g.rtf ? t.sidebar.rtfSet : t.sidebar.rtfUnset}</span
+                >
+                <span class="g-rtf" class:ok={!!g.fm}
+                  >{g.fm ? t.sidebar.fmSet : t.sidebar.fmUnset}</span
+                >
+              </span>
             </button>
             <button
-              class="icon-btn danger"
+              class="group-del"
               use:tip={browseMode
                 ? t.sidebar.deleteGroupBrowseHint
-                : t.sidebar.deleteGroupBtn}
+                : t.sidebar.deleteGroupDelTip}
               onclick={() => deleteGroup(g.imgDir)}
               disabled={busy || browseMode}
-            >
-              <Icon name="x" />
-            </button>
+            >{t.sidebar.deleteGroupBtn}</button>
           </li>
         {/each}
       </ul>
     {:else}
       <p class="muted small">{t.sidebar.emptyGroups}</p>
     {/if}
+  </section>
+
+  <!-- 全局配置区：规则配置 + 国籍对照表（与 profile 无关，全局生效） -->
+  <section>
+    <div class="side-head"><span>{t.sidebar.globalSection}</span></div>
+    <div class="global-actions">
+      <button
+        class="btn sm"
+        onclick={() => ruleEditor?.openEditor()}
+        disabled={busy}
+        use:tip={t.setup.ruleConfigHint}
+      >{t.setup.ruleConfigBtn}</button
+      >
+      <button
+        class="btn sm"
+        onclick={() => nationalityEditor?.openEditor()}
+        disabled={busy}
+        use:tip={t.setup.nationalityConfigHint}
+      >{t.setup.nationalityConfigBtn}</button
+      >
+    </div>
   </section>
 
   <!-- 底部：首页跳转仓库；教程/FAQ 打开独立帮助窗口（可拖到主窗口外，离线可查）；
@@ -355,10 +422,10 @@
       onclick={() => openUrl("https://github.com/huangzhanhao/FM24-NewGen-Panel")}
       >{t.sidebar.linkHome}</button
     >
-    <button class="link small" onclick={() => openHelpWindow("tutorial")}
+    <button class="link small" onclick={() => void openHelpWindow("tutorial").catch(showError)}
       >{t.sidebar.linkTutorial}</button
     >
-    <button class="link small" onclick={() => openHelpWindow("faq")}
+    <button class="link small" onclick={() => void openHelpWindow("faq").catch(showError)}
       >{t.sidebar.linkFaq}</button
     >
     <details class="lang-menu" bind:this={langMenu}>
@@ -390,4 +457,8 @@
       </ul>
     </details>
   </div>
+
+  <!-- 全局配置弹窗（从 SetupCard 迁入） -->
+  <RuleEditor bind:this={ruleEditor} />
+  <NationalityEditor bind:this={nationalityEditor} />
 </aside>

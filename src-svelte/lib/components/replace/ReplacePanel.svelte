@@ -5,6 +5,7 @@
   import { showError } from "../../ui/dialog";
   import { t } from "../../text"; // 全局文案常量
   import { appStore, refreshSnapshot, runTask, tip } from "../../stores/app.svelte";
+  import { writeBusy } from "../../stores/imageai.svelte"; // 写盘忙碌单点（含全自动收尾替换的空窗）
   import Icon from "../../ui/Icon.svelte";
 
   // 三个模式的取值/标签/说明单点在 text.ts 的 t.replace.modes 维护；
@@ -24,7 +25,7 @@
 
   // 替换只作用于后端当前激活档（浏览态下禁用发起）
   const snap = $derived(appStore.snapshot);
-  const busy = $derived(appStore.busy);
+  const busy = $derived(writeBusy());
   const browseMode = $derived(appStore.browseMode);
   const ready = $derived(appStore.replaceReady);
   const cacheReady = $derived(appStore.rosterCacheReady);
@@ -104,10 +105,11 @@
   <div class="path-row two">
     <span class="row-label">{t.replace.modeLabel}</span>
     <div class="mode-line">
-      <div class="seg3">
+      <div class="seg3" role="group" aria-label={t.replace.modeLabel}>
         {#each t.replace.modes as m}
           <button
             class:active={mode === m.value}
+            aria-pressed={mode === m.value}
             onclick={() => (mode = m.value)}
             disabled={busy}>{m.label}</button
           >
@@ -146,7 +148,7 @@
       class="btn primary"
       class:running={busy}
       onclick={startReplace}
-      disabled={busy || browseMode || !ready}
+      disabled={busy || appStore.taskRunning || browseMode || !ready}
       use:tip={browseMode
         ? t.replace.browseDisabledHint
         : !cacheReady
@@ -177,10 +179,9 @@
 </div>
 
 <style>
-  /* 本卡是窄栏适配的容器查询参照（container-type 只作用于本组件的这张卡）：
-     左栏 320（内容盒 ≈286）时纵向堆叠，堆叠后本卡变全宽、查询不命中并恢复横向。
-     视口断点区分不了这两种容器宽度，故窄栏规则必须走容器查询；下方 900px 视口断点
-     管的是另一件事（窄窗口下面板级堆叠），两级并存、语义不同 */
+  /* 本卡是容器查询参照（container-type 只作用于本组件的这张卡）：替换台顶行并排时每卡约半宽，
+     表单行横铺；窄窗口下容器 ≤360 时纵向堆叠。视口断点区分不了容器宽度，故窄栏规则必须走容器查询；
+     下方 900px 视口断点管的是另一件事（窄窗口下面板级堆叠），两级并存、语义不同 */
   .card {
     container-type: inline-size;
   }
@@ -195,17 +196,17 @@
   .mode-line .seg3 {
     flex: 0 1 320px;
   }
-  /* 仅收窄本面板分段按钮的纵向内边距，不影响 RuleEditor 复用的 .seg3 */
-  .mode-line .seg3 button {
-    padding: var(--sp-1) var(--sp-4);
-  }
-  /* 选项行：固定两列等宽网格（不用 max-content，避免左栏 320 时被挤成单列）。
-     minmax(0,1fr) 允许列收缩，长文案（如英文）在格内换行，永不挤出卡片 */
+  /* 选项行：三个开关同一行（优先缩减边距而非折行）；实在放不下才 wrap 兜底 */
   .opt-line {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--sp-7) var(--sp-5);
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-2) var(--sp-4);
   }
+  .opt-line .switch { gap: var(--sp-2); }
+
+  /* 等拉伸下本卡随顶行行高拉伸：CTA 沉到卡底，卡中不留悬空 */
+  .card { display: flex; flex-direction: column; }
+  .cta-row { margin-top: auto; }
 
   /* 窄栏（容器 ≤360）：标签与控件纵向堆叠、分段控件占满整行；
      置于基础规则之后——容器查询不加分值，同特异性时按源序取胜 */

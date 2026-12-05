@@ -10,10 +10,8 @@
   import { imageaiStore } from '../../stores/imageai.svelte';
   import { ui } from '../../stores/ui.svelte';
   import type { Workbench } from '../../stores/ui.svelte';
+  import { workbenchStatus, type WorkbenchStatus } from '../../stores/status.svelte';
   import { t } from '../../text';
-
-  /** chip 就绪度两档：ok=绿（就绪，可开工）/ warn=橙（未就绪）。 */
-  type ChipState = 'ok' | 'warn';
 
   /** 三台定义：顺序即主流程顺序（备料 → 替换 → 可选 AI 生图）。
    *  只存 id，label 在模板里现取 t.workbench[id]——存字符串会快照住初始语言，切换后不刷新 */
@@ -23,27 +21,17 @@
     { id: 'ai' },
   ];
 
-  /** 单台就绪度判据：全部只读 store getter，不反向驱动业务。
-   *  【存档资料台】激活档 + 已选组 + 头像包合法（探活 complete）+ 球员/职员缓存合法且非空 → 绿。
-   *  【批量替换台】激活档 + 已选组 + 名单缓存非空 → 绿（包里目录缺失/无法识别由替换前确认框兜底）。
-   *  【AI 台】模型已选 + Key 已设（本地 ComfyUI 免 Key）+ 名单缓存非空 → 绿。
-   *  任一条件不满足一律橙色：胶囊只有「就绪 / 未就绪」两态，不再有灰色中间档。 */
-  function stateOf(id: Workbench): ChipState {
-    if (id === 'archive') {
-      return appStore.archiveReady ? 'ok' : 'warn';
-    }
-    if (id === 'replace') {
-      return appStore.replaceReady ? 'ok' : 'warn';
-    }
-    // 本地 ComfyUI 无鉴权：免 Key（与 ImageAiPanel / 后端 needs_key 同口径）。
-    const modelSet = !!imageaiStore.model;
-    const keySet =
-      imageaiStore.provider?.kind === "localcomfyui" ||
-      !!imageaiStore.keysSet[imageaiStore.providerId];
-    return modelSet && keySet && appStore.rosterCacheReady ? 'ok' : 'warn';
-  }
+  /** 四态判据单点在 stores/status.svelte.ts（要同时读两个 store，放进组件会各写一份）。
+   *  running = 该台有任务在跑；failed = 上次操作失败；blocked = 缺前置条件；normal = 可开工。 */
+  const states = $derived(items.map((it) => workbenchStatus(it.id)));
 
-  const states = $derived(items.map((it) => stateOf(it.id)));
+  /** 四态 → 圆点类名：沿用既有 .wb-dot 的几何，只补两种颜色，不重做视觉。 */
+  const DOT: Record<WorkbenchStatus, string> = {
+    normal: 'ok',
+    running: 'running',
+    blocked: 'warn',
+    failed: 'danger',
+  };
 
   /** ③chip 的队列角标：待跑 + 在跑条数。队列坞只在 AI 台渲染，切走后仍靠它感知队列在跑/攒了多少；
    *  不放状态栏——那里横向没有余量，且已被两条进度通道占着 */
@@ -55,13 +43,18 @@
 
   /** 连接线点亮条件：它**前面所有的台**都就绪 */
   function lineDone(i: number): boolean {
-    return states.slice(0, i).every((s) => s === 'ok');
+    return states.slice(0, i).every((s) => s === 'normal');
   }
 
-  const stateTitle: Record<ChipState, string> = {
-    ok: t.workbench.stateOk,
-    warn: t.workbench.stateWarn,
-  };
+  /** 悬停说明必须带文字（颜色本身不是信息）：四态各有自己的一句话。
+   *  【为什么是 $derived】t.* 是 getter，写成普通常量会在实例初始化时冻结语言快照，
+   *  切换语言后 tooltip 仍停在旧语言（与 items 里「现取 t.workbench[id]」同一条纪律）。 */
+  const stateTitle: Record<WorkbenchStatus, string> = $derived({
+    normal: t.workbench.stateOk,
+    running: t.workbench.stateRunning,
+    blocked: t.workbench.stateWarn,
+    failed: t.workbench.stateFailed,
+  });
 
   /** 顶栏右端作用域回显：始终显示**激活档**（真实作用域），不随侧栏下拉的浏览态变化——
    *  队列绑定的是作用域，「现在到底在哪个档组」必须一眼可见 */
@@ -75,7 +68,7 @@
 </script>
 
 <div class="topnav-card">
-  <ol class="topnav" aria-label="工作台切换">
+  <ol class="topnav" aria-label={t.workbench.navAria}>
     {#each items as it, i (it.id)}
       <!-- chip 之间的连接线（第一枚前面没有）：它之前的台全部就绪时整条点亮 -->
       {#if i > 0}
@@ -91,7 +84,7 @@
         >
           <span class="num">{i + 1}</span>
           <span>{t.workbench[it.id]}</span>
-          <span class="wb-dot {states[i]}" use:tip={stateTitle[states[i]]}></span>
+          <span class="wb-dot {DOT[states[i]]}" use:tip={stateTitle[states[i]]}></span>
           {#if i === 2 && queueBadge > 0}
             <span class="wb-badge" use:tip={t.gen.queue.tabQueue}
               >{queueBadge}</span

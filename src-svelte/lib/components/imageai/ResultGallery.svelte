@@ -6,14 +6,16 @@
   import Icon from "../../ui/Icon.svelte";
   import { saveGeneratedImageAs } from "../../ui/generatedImageSave"; // 生成图另存为（与队列坞共用）
   import { showError } from "../../ui/dialog";
-  import { appStore, tip } from "../../stores/app.svelte";
+  import { appStore, refreshAfterMappingWrite, tip } from "../../stores/app.svelte";
   import { t } from "../../text";
   import {
+    ensureGalleryImage,
     imageaiStore,
     parseSize,
     previewSaveTarget,
     removeResult,
     saveAndReplace,
+    writeBusy,
   } from "../../stores/imageai.svelte";
   import type { GeneratedImage } from "../../types";
 
@@ -38,12 +40,23 @@
     name: string;
     base: string;
     rel: string;
+    /** 作用域与备份开关同样在点开弹窗时定下并显示；提交时作用域原样带回后端比对。 */
+    profile: string;
+    group: string;
+    backup: boolean;
   } | null>(null);
+  /** 写盘提交中：同一张图连点「保存并替换」会发出两次 save_and_replace。 */
+  let saving = $state(false);
 
   /** 这张图属于哪位球员：图自带的优先（队列产出/持久记录都有），缺失再回落当前数据源。
    *  只用于文案与判禁用，不参与「保存给谁」的判定（那在 store 里同一套回落顺序）。 */
   function ownerName(img: GeneratedImage): string {
     return img.name || imageaiStore.sourcePlayer?.name || "";
+  }
+
+  /** 路径末段：作用域行里组/档只显示名字，完整路径走悬停提示 */
+  function leaf(p: string): string {
+    return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
   }
 
   /** 能否保存并替换：这张图自带球员，或工作台已选了数据源。两者都没有才禁用。 */
@@ -53,9 +66,26 @@
 
   async function onSaveReplace(img: GeneratedImage) {
     if (!canSaveReplace(img)) return; // 按钮已禁用，这里只是防御
+    // 已有待确认目标或正在写盘：再点另一张图会把弹窗内容整体换成另一个球员，
+    // 用户刚核对的落点与文字在眼皮底下变成别人的（比重复提交更危险）。
+    if (saving || saveTarget) return;
+    // 【点击即冻结】uid/姓名必须在 await 之前取定：落点预览要等后端，期间用户可能切了数据源，
+    // 之后再读 sourcePlayer 就会让 A 的落点预览配上 B 的写入目标。
+    const uid = img.uid ?? imageaiStore.sourcePlayer?.uid ?? null;
+    const name = img.name || imageaiStore.sourcePlayer?.name || "";
+    if (!uid) return;
     try {
-      const p = await previewSaveTarget(img.uid);
-      saveTarget = { imgId: img.id, uid: img.uid ?? null, name: ownerName(img), base: p.base, rel: p.rel };
+      const p = await previewSaveTarget(uid);
+      saveTarget = {
+        imgId: img.id,
+        uid,
+        name,
+        base: p.base,
+        rel: p.rel,
+        profile: p.profile,
+        group: p.group,
+        backup: appStore.saveBackup, // 初值取全局开关，可在弹窗里当场改（只影响这一次）
+      };
     } catch (e) {
       await showError(e); // 未关联头像包等后端错误走统一弹窗
     }
@@ -63,19 +93,56 @@
 
   async function confirmSaveReplace() {
     const st = saveTarget;
-    if (!st) return;
+    if (!st || saving) return; // 提交中禁止重复点击（后端写锁只保证互斥，不替代前端防重）
+    saving = true;
     try {
-      const r = await saveAndReplace(st.imgId, st.rel, st.uid, st.name);
+      // 只使用冻结目标：st.uid 一定是点击时定下的球员，st.profile/st.group 是确认时的作用域
+      const r = await saveAndReplace(st.imgId, st.rel, st.uid, st.name, {
+        backup: st.backup,
+        profile: st.profile,
+        group: st.group,
+      });
       saveTarget = null; // 成功才关：路径非法时报错弹窗关掉后，用户还能改着重试
       // 未命中＝图片已落盘，但该球员在当前档没有映射行；必须警告，不能报成功。
       if (r.replaced) {
+        // 写盘成功必须走统一刷新出口：否则同一个 config.xml 路径下，快照预览与名单头像
+        // 仍按旧 snapshotVersion 展示替换前的映射，用户会以为替换没生效。
+        await refreshAfterMappingWrite();
         await message(t.gen.saveReplace.ok(st.name), { title: t.dialog.info });
       } else {
         await message(t.gen.saveReplace.notMapped(st.name), { title: t.dialog.warning });
       }
     } catch (e) {
       await showError(e); // 路径非法、批量替换进行中等后端错误走统一弹窗
+    } finally {
+      saving = false;
     }
+  }
+
+  /** 卡片进入可见区才取图（rootMargin 提前 240px 预取，滚动时不闪白）。
+   *  图片 URL 由 store 写回记录；这里只负责「什么时候读」。 */
+  function lazyGallery(node: HTMLElement, id: string) {
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        io.disconnect();
+        void ensureGalleryImage(id);
+      },
+      { rootMargin: "240px" },
+    );
+    io.observe(node);
+    return {
+      update(next: string) {
+        if (next !== id) {
+          id = next;
+          io.disconnect();
+          io.observe(node);
+        }
+      },
+      destroy() {
+        io.disconnect();
+      },
+    };
   }
 </script>
 
@@ -126,15 +193,19 @@
             {#if img.seed}<span>{t.gen.metaSeed(img.seed)}</span>{/if}
           </div>
           <div class="actions">
-            <button class="btn sm" onclick={() => saveGeneratedImageAs(img.id)} use:tip={t.gen.save}>
+            <button class="btn sm" onclick={() => saveGeneratedImageAs(img.id, img.path)} use:tip={t.gen.save}>
               <Icon name="download" class="ic" />
               {t.gen.save}
             </button>
             <!-- 保存并替换：图自带球员（队列产出/持久记录）或工作台选了数据源都可用，两者都没有才禁用 -->
             <button
               class="btn sm"
-              disabled={!canSaveReplace(img) || appStore.busy || imageaiStore.queueAutoReplacing}
-              use:tip={canSaveReplace(img) ? t.gen.saveReplace.btn : t.gen.saveReplace.needPlayer}
+              disabled={!canSaveReplace(img) || writeBusy() || appStore.browseMode}
+              use:tip={appStore.browseMode
+                ? t.setup.browseWriteHint
+                : canSaveReplace(img)
+                  ? t.gen.saveReplace.btn
+                  : t.gen.saveReplace.needPlayer}
               onclick={() => onSaveReplace(img)}
             >
               {t.gen.saveReplace.btn}
@@ -165,10 +236,19 @@
             {/if}
           </div>
         {:else}
-          <!-- 图片已不在（会话临时目录被清理）：复用 img-frame 几何的中置占位，不新造组件 -->
-          <div class="img-frame ph-frame" style={ratioStyle(img.size)} use:tip={t.gen.imageMissing}>
+          <!-- 尚无 URL：进入可见区才取图（lazyGallery）。imageAvailable=false 才是「图已不在」，
+               两者共用 img-frame 几何，不新造组件，避免取图前后的布局跳动 -->
+          <div
+            class="img-frame ph-frame"
+            class:loading={img.imageAvailable !== false}
+            style={ratioStyle(img.size)}
+            use:lazyGallery={img.id}
+            use:tip={img.imageAvailable === false ? t.gen.imageMissing : undefined}
+          >
             <Icon name="image" class="ph-ic" stroke={1.6} />
-            <span class="ph-text">{t.gen.imageMissing}</span>
+            {#if img.imageAvailable === false}
+              <span class="ph-text">{t.gen.imageMissing}</span>
+            {/if}
           </div>
         {/if}
       </div>
@@ -214,13 +294,34 @@
         {#if saveTarget.name || saveTarget.uid}
           <p class="save-target">{t.gen.saveReplace.target(saveTarget.name || saveTarget.uid || "")}</p>
         {/if}
+        <!-- 写入目标三件套：档 / 组 / UID。后端会在写锁内比对档与组，不一致直接拒绝，
+             所以这三行不是装饰——它们就是本次提交的期望作用域。 -->
+        <dl class="save-scope">
+          <div>
+            <dt>{t.gen.saveReplace.profileLabel}</dt>
+            <dd use:tip={saveTarget.profile}>{saveTarget.profile || "—"}</dd>
+          </div>
+          <div>
+            <dt>{t.gen.saveReplace.groupLabel}</dt>
+            <dd use:tip={saveTarget.group}>{saveTarget.group ? leaf(saveTarget.group) : "—"}</dd>
+          </div>
+          <div>
+            <dt>UID</dt>
+            <dd class="mono">{saveTarget.uid || "—"}</dd>
+          </div>
+        </dl>
+        <!-- 备份开关只作用于这一次写入：默认跟随「替换执行」面板的全局开关，可当场改 -->
+        <label class="switch save-backup">
+          <input type="checkbox" bind:checked={saveTarget.backup} />
+          <span class="track"></span>{t.gen.saveReplace.backupLabel}
+        </label>
         <p class="path-line mono">{saveTarget.base}/{saveTarget.rel}</p>
         <input type="text" class="path-input" bind:value={saveTarget.rel} spellcheck="false" />
         <p class="path-hint">{t.gen.saveReplace.pathHint}</p>
       </div>
       <div class="modal-foot">
-        <button class="btn" onclick={() => (saveTarget = null)}>{t.gen.saveReplace.cancelBtn}</button>
-        <button class="btn primary" onclick={() => void confirmSaveReplace()}>
+        <button class="btn" onclick={() => (saveTarget = null)} disabled={saving}>{t.gen.saveReplace.cancelBtn}</button>
+        <button class="btn primary" onclick={() => void confirmSaveReplace()} disabled={saving}>
           {t.gen.saveReplace.btn}
         </button>
       </div>
@@ -243,6 +344,27 @@
   }
   /* 保存对象一行：这行说的是「本次真正会被改头像的人」，用正文色强调；
      字号与路径行同量级，不新造层级 */
+  /* 作用域三件套：等宽三列，值单行省略（完整值走悬停），不把弹窗撑宽 */
+  .save-scope {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--sp-2) var(--sp-4);
+    margin: 0;
+  }
+  .save-scope > div { min-width: 0; }
+  .save-scope dt {
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+  }
+  .save-scope dd {
+    margin: 0;
+    font-size: var(--fs-sm);
+    color: var(--text-1);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .save-backup { align-self: flex-start; }
   .save-target {
     margin: 0 0 var(--sp-2);
     font-size: var(--fs-sm);
@@ -321,6 +443,11 @@
   }
   .ph-text {
     font-size: var(--fs-xs);
+  }
+  /* 尚未取图的占位（进入可见区才读字节）：弱化图标，与「图片已不在」区分开——
+     前者等一会儿就会出现，后者是终态 */
+  .ph-frame.loading :global(.ph-ic) {
+    opacity: 0.35;
   }
   .img-meta {
     display: flex;

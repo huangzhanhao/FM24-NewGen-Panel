@@ -175,7 +175,7 @@
     onmouseenter={() => clearTimeout(hoverTimer)}
     onmouseleave={scheduleClose}
   >
-    <div class="pop-body">
+    <div class="pop-body" aria-live="polite">
       {#if pop.loading}
         <span class="pop-status">{t.table.avatarLoading}</span>
       {:else if pop.url}

@@ -178,8 +178,9 @@
     }
   }
 
-  /** 关闭：有未保存修改时先弹确认 */
+  /** 关闭：有未保存修改时先弹确认；保存中禁止关闭（Esc / 点遮罩都走这里） */
   async function close() {
+    if (saving) return;
     if (dirty && !(await ask(t.nationalityEditor.unsavedClose, { title: t.nationalityEditor.unsavedTitle }))) {
       return;
     }

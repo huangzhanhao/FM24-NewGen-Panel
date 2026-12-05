@@ -22,16 +22,15 @@
   import AvatarThumb from "../shared/AvatarThumb.svelte"; // 头像缩略图 + 放大气泡（与快照预览共用）
   import type { PlayerRecord } from "../../types";
 
-  // ---- 列集模式：同一份组件两处职责分化 -----------------------------------------------------------------------------
-  // 存档资料台全宽（≈940）= 完整 18 列审阅名单；替换台右栏（≈670）传 dense = 精简列看结果
-  // （勾选/UID/姓名/头像/年龄/所在地/送生图）。列集只能用 prop 区分——同一个 1280 窗口里
-  // 两处容器宽度不同，视口断点区分不了
-  let { dense = false }: { dense?: boolean } = $props();
+  // ---- 列集：两个工作台完全一致 -------------------------------------------------------------
+  // 名单卡在存档台与替换台都是 .content 的全宽子项，且复用同一实例；列集/列宽不做任何
+  // 工作台特化（旧的 dense 精简列集已随替换台改全宽而移除）
   // 拓展列开关（原「次要列」）：打开补齐拓展字段列（拓展名单共 18 列），收起只留基础字段列。
-  // 基础字段列（UID/姓名/国籍/第二国籍/发色/肤色/族裔码）与勾选/头像/送生图恒显示，不受它影响
-  let extCols = $state(false);
-  // 拓展字段列是否上屏：存档台全宽（审阅）恒展开；替换台窄栏由「拓展列」开关控制
-  const showExt = $derived(!dense || extCols);
+  // 基础字段列（UID/姓名/国籍/第二国籍/发色/肤色/族裔码）与勾选/头像/送生图恒显示，不受它影响。
+  // 默认展开；真实值由 appStore.rosterViewState.extCols 持久化并恢复。
+  let extCols = $state(true);
+  // 拓展字段列是否上屏：两处都由开关控制（存档台也收起开关，工具条组件与替换台对齐）
+  const showExt = $derived(extCols);
 
   // 排序：null=不排序，保持 RTF 解析自然顺序（初始态）；点表头后按列名在前端本地排序
   // （uid/name/primaryNat/ethnicityCode，只在本组件的比较器里用，不再是后端协议值）
@@ -66,22 +65,28 @@
       sortDesc = false;
       newgenFilter = "any"; // 随机人筛选也复位到「任意」，新名单保持自然顺序看起
       resetRosterView(); // 视图过滤同样复位：新名单从「全部」看起
-      extCols = false;
+      extCols = true;    // 两个工作台都默认展开拓展列（统一）
       hasPlayer = false; // 混合名单判定随换代重算（按批累计，见上）
       hasStaff = false;
+      hasDetailedAny = false; // 列集合同样随换代重算
+      hasGenderAny = false;
       avatars.clear(); // 旧名单的头像路径与缩略图一并作废回收（新名单的图在装载 effect 里重取）
     },
-    // 每批落地即累计类别：只扫新到的这一块，两类都命中后提前退出；不再对全量反复整表扫描
+    // 每批落地即累计类别与列集合：只扫新到的这一块，四类都命中后提前退出；不再对全量反复整表扫描
     onBatchData: (batch) => {
       if (batch === null) {
         hasPlayer = false;
         hasStaff = false;
+        hasDetailedAny = false;
+        hasGenderAny = false;
         return;
       }
       for (const r of batch) {
         if (personKindGroup(r) === "player") hasPlayer = true;
         else hasStaff = true;
-        if (hasPlayer && hasStaff) break;
+        if (r.detailed) hasDetailedAny = true;
+        if (r.detailed?.gender) hasGenderAny = true;
+        if (hasPlayer && hasStaff && hasDetailedAny && hasGenderAny) break;
       }
     },
     select: (rows) => {
@@ -104,6 +109,10 @@
         out = out.filter((r) => personKindGroup(r) === appStore.rosterView);
       }
       if (sortKey) {
+        // 【流式期间不排序】名单是 8192 一批连续交付的：每批都对已到达的全部行重排，
+        // 累计是 O(n²·log n)，二十万行时会明显拖住主线程，且中间结果对用户没有意义。
+        // 排序意图（sortKey/sortDesc）照常记录，载入完成（paged.loading=false）后统一排一次。
+        if (paged.loading) return out;
         const key = sortKey;
         const val = (r: PlayerRecord) =>
           key === "name"
@@ -126,12 +135,41 @@
     },
   });
 
+  // ---- 视图态持久化（与 appStore.rosterViewState 双向同步） ---------------------------------------------------------
+  // PagedResource 的构造 effect 会先 reset；随后这里完整恢复，最后才声明写回 effect。
+  // 顺序不能倒：否则首次挂载会用局部默认值覆盖尚未恢复的 extCols/newgenFilter。
+  $effect(() => {
+    const rs = appStore.rosterViewState;
+    paged.page = rs.page;
+    paged.search = rs.search;
+    paged.searchDraft = rs.searchDraft;
+    sortKey = rs.sortKey;
+    sortDesc = rs.sortDesc;
+    newgenFilter = rs.newgenFilter;
+    if (rs.extCols !== undefined) extCols = rs.extCols;
+  });
+  // 反向同步：视图态变化时写回 store（Svelte 的 runes 可以直接写属性触发追踪）。
+  $effect(() => {
+    const rs = appStore.rosterViewState;
+    rs.page = paged.page;
+    rs.search = paged.search;
+    rs.searchDraft = paged.searchDraft;
+    rs.sortKey = sortKey;
+    rs.sortDesc = sortDesc;
+    rs.newgenFilter = newgenFilter;
+    rs.extCols = extCols;
+  });
+
   // 混合名单判定：按缓存记录的人员类别（kind）派生，不按 formatCode——.fm 混合名单
   // 也是 extPlayer，只有两类记录都在场才渲染「球员/职员」视图切换（RTF 单格式名单自动隐藏）
   // 【按批累计】不在 derived 里对全量 result 反复 some()：流式追加时每个分块都会重算，
   // 十几万行 × 几十个分块 = 反复整表扫描（旧实现还会把每个对象惰性代理化），是读取卡顿的一大来源。
   let hasPlayer = $state(false);
   let hasStaff = $state(false);
+  // 列集合同样按批累计：只看当前页会让混合名单翻页时表头与列数跳动（有的页有 detailed/gender，
+  // 有的页没有）。累计后列集合在整个名单生命周期内稳定。
+  let hasDetailedAny = $state(false);
+  let hasGenderAny = $state(false);
   const mixedRoster = $derived(hasPlayer && hasStaff);
 
   // 第 15 列在混合名单下的局部口径（Q7）：表头随视图三态切换，单元格按行的人员类别取值；
@@ -166,10 +204,10 @@
     }
   }
 
-  // 是否含详细信息：当前页任一条有 detailed 就额外渲染那几列（适配基础/详细两种名单）
-  const hasDetailed = $derived(paged.view.items.some((r) => r.detailed));
-  // 性别列：仅当当前页有记录带性别（拓展职员/新版拓展球员）才渲染，无性别字段时不占位
-  const hasGender = $derived(paged.view.items.some((r) => r.detailed?.gender));
+  // 是否含详细信息：整份名单任一条有 detailed 就额外渲染那几列（按批累计，避免翻页时列跳动）
+  const hasDetailed = $derived(hasDetailedAny);
+  // 性别列：整份名单任一条带性别（拓展职员/新版拓展球员）才渲染，无性别字段时不占位
+  const hasGender = $derived(hasGenderAny);
 
   /** 随机人列的标签配色：中文名单值为「是/否」，英文名单兼容 Yes/No；其余值原样显示不着色 */
   function newgenCls(v: string) {
@@ -307,9 +345,10 @@
       <button class="btn sm" disabled={selectionStats.selected === 0} onclick={onEnqueue}>
         {t.gen.queue.addBtn(selectionStats.selected)}
       </button>
-      <!-- 拓展列开关（仅替换台窄栏 + 拓展名单显示）：打开补齐拓展字段列（共 18 列），
-           收起只留基础字段列；基础字段列与勾选/头像/送生图不受开关影响 -->
-      {#if dense && hasDetailed}
+      <!-- 拓展列开关（仅拓展名单显示）：打开补齐拓展字段列（共 18 列），
+           收起只留基础字段列；基础字段列与勾选/头像/送生图不受开关影响。
+           存档台/替换台工具条组件对齐，默认展开，状态由 appStore.rosterViewState.extCols 持久化 -->
+      {#if hasDetailed}
         <label class="switch">
           <input type="checkbox" bind:checked={extCols} />
           <span class="track"></span>{t.table.extCols}
@@ -318,6 +357,10 @@
       <!-- 分页器（含快速跳页）与快照预览共用同一组件，样式/行为单点维护 -->
       <TablePager bind:page={paged.page} totalPages={paged.totalPages} />
     </div>
+    <!-- 流式载入期间点了排序：明确告知「已记下意图、稍后生效」，不让人以为点击无效 -->
+    {#if sortKey && paged.loading}
+      <p class="hint small sort-pending">{t.table.sortPending}</p>
+    {/if}
   {/if}
 
   <!-- 三层结构：缓存未填上 → 引导空态；有数据 → 表格；已填上但当前筛选无结果 → 提示文案（与快照预览同款） -->
@@ -328,8 +371,7 @@
     </div>
   {:else if paged.view.items.length > 0}
     <div class="table-scroll">
-      <!-- dense 类只服务替换台窄栏（≈670）的列宽收敛策略（见 style 末尾） -->
-      <table class="grid" class:dense>
+      <table class="grid">
         <!-- 列宽档位见 style 的列宽分区：长文本列（姓名/俱乐部/所在地）吃剩余空间，码值/数值列收窄居中
              首列勾选框与末列「送生图」都是固定窄列；
              列槽位与下方 thead/tbody 的条件一一对应（拓展字段列由「拓展列」开关控制） -->
@@ -362,7 +404,7 @@
           <tr>
             <!-- 可排序表头：onclick=sortBy + sortIcon snippet 渲染升降序 chevron；
                  role=button + tabindex=0 + onkeydown 让键盘用户也能排序
-                 排序键（'uid'/'primaryNat'/'name'/'ethnicityCode'）是发往后端的协议值，勿改
+                 排序键（'uid'/'primaryNat'/'name'/'ethnicityCode'）只在本组件的比较器里用，不是后端协议值
                  static 类=不可排序列，默认光标；c 类=紧凑列居中 -->
             <!-- 首列勾选框：表头复选 = 全选/取消全部筛选结果（跨页，indeterminate 表达部分勾选）；
                  aria-label 提供读屏文案（不造 label/for，避免为每行生成唯一 id） -->
@@ -396,7 +438,6 @@
             <th
               role="button"
               tabindex="0"
-              class="clamp clamp-name"
               onclick={() => sortBy("name")}
               onkeydown={(e) => onSortKey(e, "name")}
               use:tip={t.table.colName}>{t.table.colName}{@render sortIcon("name")}</th
@@ -426,7 +467,7 @@
               <th class="static c">{t.table.colAge}</th>
               <th class="static c">{t.table.colHeight}</th>
               <th class="static">{t.table.colClub}</th>
-              <th class="static clamp clamp-based">{mixedRoster ? viewBasedLabel : appStore.basedLabel}</th>
+              <th class="static">{mixedRoster ? viewBasedLabel : appStore.basedLabel}</th>
               <th class="static c">{t.table.colCa}</th>
               <th class="static c">{t.table.colPa}</th>
               <th class="static c">{t.table.colRca}</th>
@@ -450,7 +491,7 @@
               <td class="mono">{r.uid}</td>
               <td>{r.primaryNat}</td>
               <td>{r.secNat}</td>
-              <td class="clamp clamp-name" use:tip={r.name}>{r.name}</td>
+              <td use:tip={r.name}>{r.name}</td>
               <!-- 头像列恒显示（紧跟姓名）：按 UID 从后端快照/映射缓存取图，无映射或图不在包内显示 — -->
               <td class="c">
                 <!-- 缩略图 + 悬停/点击放大气泡：加载与交互都在共用组件里，这里只交路径与图片 URL -->
@@ -477,7 +518,7 @@
                 <td class="c">{d?.age || "—"}</td>
                 <td class="c">{d?.height || "—"}</td>
                 <td use:tip={d?.club ?? ""}>{d?.club || "—"}</td>
-                <td class="clamp clamp-based" use:tip={mixedRoster ? rowBasedValue(r) : basedValue(r.detailed)}
+                <td use:tip={mixedRoster ? rowBasedValue(r) : basedValue(r.detailed)}
                   >{(mixedRoster ? rowBasedValue(r) : basedValue(r.detailed)) || "—"}</td
                 >
                 <td class="c">{d?.ca || "—"}</td>
@@ -577,30 +618,12 @@
     font-weight: var(--fw-bold);
     margin-left: 3px;
   }
+  /* 流式期间的排序提示：工具条下一行弱化文本，不额外占表格滚动盒高度 */
+  .sort-pending {
+    margin: 0;
+    flex: none;
+    padding: 0 var(--sp-4);
+  }
 
-  /* ---- dense 精简列集（替换台右栏 ≈670）：默认 1280 窗口一屏放全 7 列，不产生横向滚动 ----
-     背景：全局单元格横向内边距 sp-5(12px) 是为存档台 18 列宽表定的宽松节奏；窄栏里
-     7 列 col 建议宽合计 612 已逼近容器（约 621，含纵向滚动条占位），而姓名/所在地是
-     nowrap 长文本列，遇长姓名/长地名（英文名单尤甚）auto 布局按 min-content 把整表撑出
-     横滚，末列「送生图」被推出视口。收敛只挂 table.grid.dense，存档台全宽表不戴此类：
-     ① 横向内边距收到 sp-3(8px)，降各列内容地板；
-     ② 姓名/所在地溢出省略、全文走 title 悬停，max-width 与各自 col 建议宽同值——
-        窗口变宽时两列仍可随 auto 布局分吃剩余空间，仅长内容不再撑破窄栏；
-     1100–1280 区间右栏更窄时两列向地板收缩并省略，同样不横滚；<1100 整栏堆叠成全宽。 */
-  table.grid.dense th,
-  table.grid.dense td {
-    padding-left: var(--sp-3);
-    padding-right: var(--sp-3);
-  }
-  table.grid.dense .clamp {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  table.grid.dense .clamp-name {
-    max-width: 120px; /* 与 .w-name 同值：列建议宽即截断点 */
-  }
-  table.grid.dense .clamp-based {
-    max-width: 158px; /* 与 .w-based 同值：列建议宽即截断点 */
-  }
   /* 注：.table-pane 已收进 app.css 表格原语（名单、快照两卡同款） */
 </style>

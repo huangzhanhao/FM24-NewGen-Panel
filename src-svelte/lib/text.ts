@@ -31,6 +31,8 @@ const zhCN = {
     warning: "警告",
     /** 结构化错误里 userAction 的引导词（如「建议：检查 API Key」）。 */
     suggestion: "建议：",
+    /** 轻量任务互斥：上一条扫描/检查还没结束就再次触发时的提示。 */
+    taskBusy: "已有任务正在执行，请等它结束再操作。",
   },
 
   /** 根组件：替换结束的系统提示 */
@@ -45,13 +47,16 @@ const zhCN = {
     archive: "存档资料",
     replace: "批量/单人头像替换",
     ai: "AI 生成头像",
+    navAria: "工作台切换",
     /** 顶栏右端作用域回显：档名与组名之间的分隔符（组为空时只显示档名） */
     scopeSep: " · ",
     /** 无头像包组时的回显占位（侧栏还没关联目录） */
     scopeNoGroup: "未选头像包",
-    /** chip 状态点的悬停说明（两档：绿=就绪 / 橙=未就绪） */
+    /** chip 状态点的悬停说明（四档：绿=正常 / 青=进行中 / 橙=受阻 / 红=失败） */
     stateOk: "已就绪",
     stateWarn: "未就绪，点进去查看缺少的条件",
+    stateRunning: "进行中：该工作台有任务正在跑",
+    stateFailed: "上次操作失败，点进去查看原因与重试入口",
   },
 
   /** 侧栏底部主题切换 */
@@ -74,6 +79,7 @@ const zhCN = {
   help: {
     title: "使用文档",
     subtitle: "内置教程与常见问题，离线可查",
+    openFailed: "帮助窗口打开失败，请重试或重启应用。",
     tutorialTab: "教程",
     faqTab: "FAQ",
     searchPlaceholder: "搜索章节或关键词…",
@@ -103,12 +109,14 @@ const zhCN = {
       `删除 Profile「${name}」及其全部组配置与映射备份？`,
     deleteProfileTitle: "删除 Profile",
     groupSection: "头像包（组）",
+    linkBtn: "关联目录",
     linkNewHint: "关联新的头像包目录",
     linkBrowseHint: "请先点击「激活」后再关联头像包",
     linkDialogTitle: "关联头像包目录",
     selectGroupBrowseHint: "请先点击「激活」后再切换当前组（当前为浏览预览）",
     deleteGroupBrowseHint: "请先激活后再删除组",
     deleteGroupBtn: "删除组",
+    deleteGroupDelTip: "删除关联头像包",
     deleteGroupConfirm: (dir: string) => `删除组及其映射备份？\n${dir}`,
     deleteGroupTitle: "删除组",
     /** 队列运行中的切档/切组护栏：空闲切换不弹窗不打断，运行中才问这一句 */
@@ -125,6 +133,7 @@ const zhCN = {
     fmSet: "FM ✓",
     fmUnset: "未设置 FM",
     emptyGroups: "暂无头像包。点上方 ＋ 关联头像包目录。",
+    globalSection: "全局配置",
     linkHome: "首页",
     linkTutorial: "教程",
     linkFaq: "FAQ",
@@ -134,12 +143,22 @@ const zhCN = {
   /** 「当前任务」卡：路径展示、完整性检查、扫描、规则配置入口 */
   setup: {
     cardTitle: "当前任务",
-    imgDirLabel: "头像包：",
-    rtfLabel: "RTF 名单：",
-    xmlLabel: "config.xml：",
+    imgDirLabel: "头像包目录：",
+    packXmlLabel: "头像包 config.xml：",
+    packXmlPlaceholder: "头像包内暂无 config.xml（执行替换后生成）",
+    openXmlBtn: "打开文件",
+    openPackXmlHint: "打开头像包 config.xml 所在目录",
+    readPackXmlHint: "解析头像包内的 config.xml，在结果区「快照预览」中查看当前映射",
+    rosterSourceLabel: "名单来源：",
+    sourceRtf: "RTF",
+    sourceFm: "FM24 存档",
+    sourceMemory: "运行中游戏",
+    currentFileLabel: "当前文件：",
+    memoryPathValue: "运行中的 FM24（无需文件路径）",
+    xmlLabel: "存档 config.xml：",
     imgDirPlaceholder: "未关联头像包目录",
-    rtfUnsetValue: "未设置",
-    xmlPlaceholder: "未关联头像包（执行替换后生成）",
+    fileUnsetValue: "未设置",
+    xmlPlaceholder: "存档快照尚未生成（执行替换后生成）",
     noGroupHint: "请先关联头像包目录",
     checkIntegrityBtn: "检查完整性",
     checkIntegrityHint: "按规则 json 的 FolderList 识别头像包归属哪个标准",
@@ -152,14 +171,25 @@ const zhCN = {
     scanRtfBtn: "扫描RTF",
     scanRtfHint: "解析 RTF 并填充名单预览（结果写入日志）",
     selectFmDialogTitle: "选择 FM 存档",
-    scanFmFileBtn: "扫描.fm存档",
-    scanFmFileHint: "选择 .fm 存档并立即扫描，结果刷新球员/职员缓存",
-    selectFmBrowseHint: "请先点击「激活」后再扫描 .fm 存档（当前为浏览预览）",
-    readMemoryBtn: "运行游戏读取",
+    selectFmBtn: "选择存档",
+    selectFmHint: "选择 FM24 的 .fm 存档（供扫描名单使用）",
+    selectFmBrowseHint: "请先点击「激活」后再选择 .fm 存档（当前为浏览预览）",
+    scanFmBtn: "扫描存档",
+    scanFmHint: "解析当前 .fm 存档，结果刷新球员/职员缓存",
+    selectFmFirstHint: "请先选择 .fm 存档",
+    /** 浏览态下其它写操作（扫描 RTF / 头像索引 / 读内存 / 补目录）的统一禁用原因 */
+    browseWriteHint: "当前为浏览预览：写操作只作用于已激活的存档与头像包，请先在左侧点「激活」",
+    /** 扫描失败时保留上一份缓存的显式告知（source=来源名，total=旧缓存条数） */
+    scanFailedKeep: (source: string, total: number) =>
+      `本次扫描失败，名单仍为上次扫描的「${source}」（${total} 条）。`,
+    /** 上次扫描的来源名（失败提示里用来指明"现在是哪份数据"） */
+    sourceLabelRtf: "RTF 名单",
+    sourceLabelFm: "FM 存档",
+    sourceLabelMemory: "运行中游戏",
+    readMemoryBtn: "读取游戏",
     readMemoryHint: "扫描正在运行的 FM 进程内存，结果刷新球员/职员缓存（无需 .fm 存档）",
     viewConfigBtn: "读取快照",
     viewConfigHint: "解析存档 XML 快照，在结果区「快照预览」中查看映射列表",
-    viewSnapshotBtn: "查看位置",
     viewSnapshotHint: "打开存档 XML 快照所在目录",
     noGroupGuide: "先在左侧「头像包（组）」关联一个头像包目录，或点击已有组。",
     tpl1Complete: "标准一：图片直铺，无种族子目录",
@@ -214,7 +244,7 @@ const zhCN = {
     clearResults: "清空",
     clearResultsTitle: "清空本次会话的全部生成结果",
     clearResultsConfirm: (n: number) =>
-      `清空本次会话的 ${n} 张生成结果？临时图片将被删除，未手动保存的无法恢复。`,
+      `清空本次会话的 ${n} 张生成结果？仅从结果列表移除并释放预览内存；持久记录仍会显示，磁盘临时图片不删除。`,
     template: "提示词模板",
     manageTemplate: "管理模板",
     /** 模板管理弹窗：变量胶囊（点击在正文光标处插入占位符） */
@@ -330,7 +360,7 @@ const zhCN = {
       queryBtn: "查询",
       queryMiss: (uid: string) => `未找到 UID ${uid} 的资料`,
       /** 名单未扫描时的就绪卡：直达存档资料台 */
-      scanFirst: "名单尚未扫描：请先在「存档资料」台扫描 RTF，才能按球员生成",
+      scanFirst: "名单尚未扫描：请先在「存档资料」台扫描 RTF / 扫描 .fm 存档 / 读取运行中游戏，任一即可按球员生成",
       goArchive: "去存档资料台",
       /** 资料降级：uid 不在当前名单（可能来自上一次扫描），仅姓名/UID 可信 */
       noProfile: "未在当前名单中找到该球员的资料，生成时变量可能取不到值",
@@ -352,6 +382,11 @@ const zhCN = {
       pathHint:
         "路径相对于 _generated 目录，可用 / 分多级；文件名已按命名模板避让，同名会自动加序号。",
       cancelBtn: "取消",
+      // 落点弹窗的作用域回显：写入目标必须可见（档/组/UID），并与提交一起送后端比对
+      profileLabel: "存档",
+      groupLabel: "头像包",
+      backupLabel: "写入前备份 config.xml",
+      scopeMismatch: "目标作用域已变化，本次写入已被拒绝；请重新打开保存弹窗确认落点。",
       ok: (name: string) => `已保存并替换 ${name} 的头像`,
       notMapped: (name: string) =>
         `图片已保存到 _generated 下的目标目录，但没能写入映射：当前头像包的 config.xml 缺失或结构异常。请检查头像包后重试。`,
@@ -552,6 +587,11 @@ const zhCN = {
       count: (total: number) => `共 ${total} 条`,
       /** 写档期间（批量替换 / 全自动收尾替换）启动按钮被禁用时的说明：后端会直接拒绝，别让人点了没反应。 */
       startBlockedBusy: "正在写入 config.xml（替换或自动替换进行中），等它完成后再启动生成。",
+      /** 队列已在运行时再次触发「启动」：store 层重入保护，不依赖按钮禁用是否及时。 */
+      alreadyRunning: "队列已在运行，请等它结束再启动。",
+      /** 启动确认里单独一行写明写入目标：队列不记录入队作用域，作用域在启动那一刻才固化。 */
+      startScopeTarget: (profile: string, group: string) =>
+        `将写入：${profile}${group ? " / " + group : ""}`,
       startConfirm: (n: number) =>
         `开始批量生成 ${n} 个排队任务？将逐条调用服务商接口并产生费用。`,
       /** 只跑勾选的排队条目（其余留在队列里） */
@@ -656,7 +696,7 @@ const zhCN = {
     needProfile: "选择 Profile",
     needGroup: "选择头像包",
     needRtf: "设置 RTF 名单",
-    needRoster: "先生成球员/职员名单缓存（运行游戏读取或扫描 .fm 存档）",
+    needRoster: "先生成球员/职员名单缓存（扫描 RTF、运行游戏读取或扫描 .fm 存档，任一即可）",
     todoPrefix: "还需完成：",
     missingDirsTitle: "缺失目录",
     missingDirsConfirm: (standard: number, count: number) =>
@@ -733,11 +773,13 @@ const zhCN = {
     /** 混合名单下第 15 列「全部」视图的表头：两种语义并列（三字典同值，不逐词翻译）。 */
     rosterViewMixedHeader: "所在地 / 偏好工作",
     emptyHint:
-      "执行「替换头像」或「扫描RTF」后可在此预览名单（最近一次解析结果）。",
+      "执行「替换头像」，或扫描 RTF / .fm 存档 / 读取运行中游戏后，可在此预览名单（最近一次解析结果）。",
     /** 缓存里没有匹配当前筛选条件的记录（与快照预览的 noMatchHint 同款语义）。 */
     noMatchHint: "没有匹配的球员。",
     /** 替换台「拓展列」开关：补齐仅拓展名单才有的字段列 */
     extCols: "拓展列",
+    /** 流式载入期间点击排序：只记意图，载入完成后统一排一次 */
+    sortPending: "名单载入中，排序将在载入完成后应用",
   },
 
   /** 单人预览/微调（PlayerViewer） */
@@ -748,16 +790,14 @@ const zhCN = {
     hint: "输入关键词后回车搜索",
 
     searchBtn: "搜索",
-    /** 命中多个时的前后切换（到头即禁用） */
+    /** 前后切换（多命中时在命中集内，0/1 命中时在整份名单内；到头即禁用） */
     prevMatch: "上一个",
     nextMatch: "下一个",
     colMapping: "当前映射",
     /** 拓展名单第 19 列起的用户自定义列（后端只保留原文，无表头名，按序号命名）。 */
     extraField: (n: number) => `自定义${n}`,
     noImage: "暂无图片",
-    imgPlaceholder: "输入新图片路径…",
-    imgPathAria: "替换图片路径",
-    browseBtn: "浏览",
+    browseBtn: "选择替换的头像",
     replaceBtn: "指定替换",
     /** 重掷替换：按标准规则给该球员重新抽图（后端固定重抽语义） */
     resetBtn: "重掷替换",
@@ -808,6 +848,8 @@ const zhCN = {
     std2Label: "标准二（14 种族目录）",
     std3Label: "标准三（细分目录）",
     title: "规则配置",
+    openDirBtn: "打开规则目录",
+    openDirHint: "在文件管理器里打开规则文件所在目录（正式安装位于应用数据目录）",
     kicker: (standard: number, dirs: number) => `STANDARD ${standard} · ${dirs} 个目录`,
     sourceBtn: "源码",
     structuredBtn: "结构化",
@@ -819,7 +861,7 @@ const zhCN = {
     saveBtn: "保存",
     closeBtn: "关闭",
     saveHint: "保存前会校验 JSON 格式，非法内容不会被写入",
-    savedStatus: "已保存 ✓ 下次替换 / 检查完整性即生效",
+    savedStatus: "已保存 ✓ 规则在下次替换与完整性检查时生效，无需重新扫描名单",
     unsavedTitle: "未保存修改",
     unsavedSwitch: (label: string) =>
       `${label} 有未保存的修改，确定放弃并切换？`,
@@ -1001,7 +1043,7 @@ const zhCN = {
     saveBtn: "保存",
     closeBtn: "关闭",
     saveHint: "保存前会校验映射并原子写盘；非法内容不会写入",
-    savedStatus: "已保存 ✓ 下次扫描 / 替换即生效",
+    savedStatus: "已保存 ✓ 建议重新扫描名单：国籍显示与替换抽图才会用上新对照表",
     unsavedTitle: "未保存修改",
     unsavedClose: "国籍对照表有未保存的修改，确定关闭？",
   },
@@ -1022,6 +1064,8 @@ const zhTW: Dict = {
     warning: "警告",
     /** 结构化错误里 userAction 的引导词（如「建议：检查 API Key」）。 */
     suggestion: "建議：",
+    /** 輕量任務互斥：上一條掃描/檢查還沒結束就再次觸發時的提示。 */
+    taskBusy: "已有任務正在執行，請等它結束後再操作。",
   },
 
   /** 根组件：替换结束的系统提示 */
@@ -1036,13 +1080,16 @@ const zhTW: Dict = {
     archive: "存檔資料",
     replace: "批次/單人頭像替換",
     ai: "AI 生成頭像",
+    navAria: "工作台切換",
     /** 顶栏右端作用域回显：档名与组名之间的分隔符（组为空时只显示档名） */
     scopeSep: " · ",
     /** 无头像包组时的回显占位（侧栏还没关联目录） */
     scopeNoGroup: "未選頭像包",
-    /** chip 状态点的悬停说明（兩檔：綠=就緒 / 橙=未就緒） */
+    /** chip 状态点的悬停说明（四档：綠=正常 / 青=進行中 / 橙=受阻 / 紅=失敗） */
     stateOk: "已就緒",
     stateWarn: "未就緒，點進去看缺少的條件",
+    stateRunning: "進行中：該工作台有任務正在跑",
+    stateFailed: "上次操作失敗，點進去看原因與重試入口",
   },
 
   /** 侧栏底部主题切换 */
@@ -1065,6 +1112,7 @@ const zhTW: Dict = {
   help: {
     title: "使用文件",
     subtitle: "內建教學與常見問題，離線可查",
+    openFailed: "說明視窗開啟失敗，請重試或重新啟動應用程式。",
     tutorialTab: "教學",
     faqTab: "FAQ",
     searchPlaceholder: "搜尋章節或關鍵字…",
@@ -1094,12 +1142,14 @@ const zhTW: Dict = {
       `刪除 Profile「${name}」及其全部組配置與對映備份？`,
     deleteProfileTitle: "刪除 Profile",
     groupSection: "頭像包（組）",
+    linkBtn: "關聯目錄",
     linkNewHint: "關聯新的頭像包目錄",
     linkBrowseHint: "請先點選「啟用」後再關聯頭像包",
     linkDialogTitle: "關聯頭像包目錄",
     selectGroupBrowseHint: "請先點選「啟用」後再切換當前組（當前為瀏覽預覽）",
     deleteGroupBrowseHint: "請先啟用後再刪除組",
     deleteGroupBtn: "刪除組",
+    deleteGroupDelTip: "刪除關聯頭像包",
     deleteGroupConfirm: (dir: string) => `刪除組及其對映備份？\n${dir}`,
     deleteGroupTitle: "刪除組",
     /** 队列运行中的切档/切组护栏：空闲切换不弹窗不打断，运行中才问这一句 */
@@ -1116,6 +1166,7 @@ const zhTW: Dict = {
     fmSet: "FM ✓",
     fmUnset: "未設定 FM",
     emptyGroups: "暫無頭像包。點上方 ＋ 關聯頭像包目錄。",
+    globalSection: "全局設定",
     linkHome: "首頁",
     linkTutorial: "教程",
     linkFaq: "FAQ",
@@ -1125,12 +1176,22 @@ const zhTW: Dict = {
   /** 「当前任务」卡：路径展示、完整性检查、扫描、规则配置入口 */
   setup: {
     cardTitle: "當前任務",
-    imgDirLabel: "頭像包：",
-    rtfLabel: "RTF 名單：",
-    xmlLabel: "config.xml：",
+    imgDirLabel: "頭像包目錄：",
+    packXmlLabel: "頭像包 config.xml：",
+    packXmlPlaceholder: "頭像包內尚無 config.xml（執行替換後產生）",
+    openXmlBtn: "開啟檔案",
+    openPackXmlHint: "開啟頭像包 config.xml 所在目錄",
+    readPackXmlHint: "解析頭像包內的 config.xml，在結果區「快照預覽」中檢視當前對映",
+    rosterSourceLabel: "名單來源：",
+    sourceRtf: "RTF",
+    sourceFm: "FM24 存檔",
+    sourceMemory: "執行中遊戲",
+    currentFileLabel: "當前檔案：",
+    memoryPathValue: "執行中的 FM24（無需檔案路徑）",
+    xmlLabel: "存檔 config.xml：",
     imgDirPlaceholder: "未關聯頭像包目錄",
-    rtfUnsetValue: "未設定",
-    xmlPlaceholder: "未關聯頭像包（執行替換後生成）",
+    fileUnsetValue: "未設定",
+    xmlPlaceholder: "存檔快照尚未產生（執行替換後產生）",
     noGroupHint: "請先關聯頭像包目錄",
     checkIntegrityBtn: "檢查完整性",
     checkIntegrityHint: "按規則 json 的 FolderList 識別頭像包歸屬哪個標準",
@@ -1143,14 +1204,24 @@ const zhTW: Dict = {
     scanRtfBtn: "掃描RTF",
     scanRtfHint: "解析 RTF 並填充名單預覽（結果寫入日誌）",
     selectFmDialogTitle: "選擇 FM 存檔",
-    scanFmFileBtn: "掃描.fm存檔",
-    scanFmFileHint: "選擇 .fm 存檔並立即掃描，結果刷新球員/職員快取",
-    selectFmBrowseHint: "請先點選「啟用」後再掃描 .fm 存檔（當前為瀏覽預覽）",
-    readMemoryBtn: "執行遊戲讀取",
+    selectFmBtn: "選擇存檔",
+    selectFmHint: "選擇 FM24 的 .fm 存檔（供掃描名單使用）",
+    selectFmBrowseHint: "請先點選「啟用」後再選擇 .fm 存檔（當前為瀏覽預覽）",
+    scanFmBtn: "掃描存檔",
+    scanFmHint: "解析當前 .fm 存檔，結果刷新球員/職員快取",
+    selectFmFirstHint: "請先選擇 .fm 存檔",
+    /** 瀏覽態下其它寫操作（掃描 RTF / 頭像索引 / 讀記憶體 / 補目錄）的統一禁用原因 */
+    browseWriteHint: "目前為瀏覽預覽：寫操作只作用於已啟用的存檔與頭像包，請先在左側點「啟用」",
+    /** 掃描失敗時保留上一份快取的顯式告知（source=來源名，total=舊快取條數） */
+    scanFailedKeep: (source: string, total: number) =>
+      `本次掃描失敗，名單仍為上次掃描的「${source}」（${total} 條）。`,
+    sourceLabelRtf: "RTF 名單",
+    sourceLabelFm: "FM 存檔",
+    sourceLabelMemory: "執行中遊戲",
+    readMemoryBtn: "讀取遊戲",
     readMemoryHint: "掃描正在執行的 FM 行程記憶體，結果刷新球員/職員快取（無需 .fm 存檔）",
     viewConfigBtn: "讀取快照",
     viewConfigHint: "解析存檔 XML 快照，在結果區「快照預覽」中檢視對映列表",
-    viewSnapshotBtn: "檢視位置",
     viewSnapshotHint: "開啟存檔 XML 快照所在目錄",
     noGroupGuide: "先在左側「頭像包（組）」關聯一個頭像包目錄，或點選已有組。",
     tpl1Complete: "標準一：圖片直鋪，無種族子目錄",
@@ -1205,7 +1276,7 @@ const zhTW: Dict = {
     clearResults: "清空",
     clearResultsTitle: "清空本次會話的全部生成結果",
     clearResultsConfirm: (n: number) =>
-      `清空本次會話的 ${n} 張生成結果？臨時圖片將被刪除，未手動儲存的無法恢復。`,
+      `清空本次會話的 ${n} 張生成結果？僅從結果清單移除並釋放預覽記憶體；持久記錄仍會顯示，磁碟暫存圖片不刪除。`,
     template: "提示詞模板",
     manageTemplate: "管理模板",
     /** 模板管理弹窗：变量胶囊（点击在正文光标处插入占位符） */
@@ -1321,7 +1392,7 @@ const zhTW: Dict = {
       queryBtn: "查詢",
       queryMiss: (uid: string) => `未找到 UID ${uid} 的資料`,
       /** 名单未扫描时的就绪卡：直达存档资料台 */
-      scanFirst: "名單尚未掃描：請先在「存檔資料」臺掃描 RTF，才能按球員生成",
+      scanFirst: "名單尚未掃描：請先在「存檔資料」臺掃描 RTF / 掃描 .fm 存檔 / 讀取執行中遊戲，任一即可按球員生成",
       goArchive: "去存檔資料臺",
       /** 资料降级：uid 不在当前名单（可能来自上一次扫描），仅姓名/UID 可信 */
       noProfile: "未在當前名單中找到該球員的資料，生成時變數可能取不到值",
@@ -1343,6 +1414,10 @@ const zhTW: Dict = {
       pathHint:
         "路徑相對於 _generated 目錄，可用 / 分多級；檔名已按命名模板避讓，同名會自動加序號。",
       cancelBtn: "取消",
+      profileLabel: "存檔",
+      groupLabel: "頭像包",
+      backupLabel: "寫入前備份 config.xml",
+      scopeMismatch: "目標作用域已變更，本次寫入已被拒絕；請重新開啟儲存彈窗確認落點。",
       ok: (name: string) => `已儲存並替換 ${name} 的頭像`,
       notMapped: (name: string) =>
         `圖片已儲存到 _generated 下的目標目錄，但沒能寫入對映：當前頭像包的 config.xml 缺失或結構異常。請檢查頭像包後重試。`,
@@ -1543,6 +1618,11 @@ const zhTW: Dict = {
       count: (total: number) => `共 ${total} 條`,
       /** 寫檔期間（批次替換 / 全自動收尾替換）啟動按鈕被停用時的說明。 */
       startBlockedBusy: "正在寫入 config.xml（替換或自動替換進行中），等它完成後再啟動生成。",
+      /** 佇列已在執行時再次觸發「啟動」：store 層重入保護，不依賴按鈕禁用是否及時。 */
+      alreadyRunning: "佇列已在執行，請等它結束後再啟動。",
+      /** 啟動確認裡單獨一行寫明寫入目標：佇列不記錄入佇列作用域，作用域在啟動那一刻才固定。 */
+      startScopeTarget: (profile: string, group: string) =>
+        `將寫入：${profile}${group ? " / " + group : ""}`,
       startConfirm: (n: number) =>
         `開始批次生成 ${n} 個排隊任務？將逐條呼叫服務商介面並產生費用。`,
       /** 只跑勾選的排隊條目（其餘留在佇列裡） */
@@ -1646,7 +1726,7 @@ const zhTW: Dict = {
     needProfile: "選擇 Profile",
     needGroup: "選擇頭像包",
     needRtf: "設定 RTF 名單",
-    needRoster: "先產生球員/職員名單快取（執行遊戲讀取或掃描 .fm 存檔）",
+    needRoster: "先產生球員/職員名單快取（掃描 RTF、執行遊戲讀取或掃描 .fm 存檔，任一即可）",
     todoPrefix: "還需完成：",
     missingDirsTitle: "缺失目錄",
     missingDirsConfirm: (standard: number, count: number) =>
@@ -1723,11 +1803,13 @@ const zhTW: Dict = {
     /** 混合名单下第 15 列「全部」视图的表头：两种语义并列（三字典同值，不逐词翻译）。 */
     rosterViewMixedHeader: "所在地 / 偏好工作",
     emptyHint:
-      "執行「替換頭像」或「掃描RTF」後可在此預覽名單（最近一次解析結果）。",
+      "執行「替換頭像」，或掃描 RTF / .fm 存檔 / 讀取執行中遊戲後，可在此預覽名單（最近一次解析結果）。",
     /** 缓存里没有匹配当前筛选条件的记录（与快照预览的 noMatchHint 同款语义）。 */
     noMatchHint: "沒有匹配的球員。",
     /** 替换台「拓展列」开关：补齐仅拓展名单才有的字段列 */
     extCols: "拓展列",
+    /** 串流載入期間點擊排序：只記意圖，載入完成後統一排一次 */
+    sortPending: "名單載入中，排序將在載入完成後套用",
   },
 
   /** 单人预览/微调（PlayerViewer） */
@@ -1738,16 +1820,14 @@ const zhTW: Dict = {
     hint: "輸入關鍵詞後回車搜尋",
 
     searchBtn: "搜尋",
-    /** 命中多个时的前后切换（到头即禁用） */
+    /** 前后切换（多命中时在命中集内，0/1 命中时在整份名单内；到头即禁用） */
     prevMatch: "上一個",
     nextMatch: "下一個",
     colMapping: "當前對映",
     /** 拓展名单第 19 列起的用户自定义列（后端只保留原文，无表头名，按序号命名）。 */
     extraField: (n: number) => `自定義${n}`,
     noImage: "暫無圖片",
-    imgPlaceholder: "輸入新圖片路徑…",
-    imgPathAria: "替換圖片路徑",
-    browseBtn: "瀏覽",
+    browseBtn: "選擇替換的頭像",
     replaceBtn: "指定替換",
     /** 重掷替换：按标准规则给该球员重新抽图（后端固定重抽语义） */
     resetBtn: "重擲替換",
@@ -1798,6 +1878,8 @@ const zhTW: Dict = {
     std2Label: "標準二（14 種族目錄）",
     std3Label: "標準三（細分目錄）",
     title: "規則配置",
+    openDirBtn: "開啟規則目錄",
+    openDirHint: "在檔案總管裡開啟規則檔所在目錄（正式安裝位於應用程式資料目錄）",
     kicker: (standard: number, dirs: number) => `STANDARD ${standard} · ${dirs} 個目錄`,
     sourceBtn: "原始碼",
     structuredBtn: "結構化",
@@ -1809,7 +1891,7 @@ const zhTW: Dict = {
     saveBtn: "儲存",
     closeBtn: "關閉",
     saveHint: "儲存前會校驗 JSON 格式，非法內容不會被寫入",
-    savedStatus: "已儲存 ✓ 下次替換 / 檢查完整性即生效",
+    savedStatus: "已儲存 ✓ 規則在下次替換與完整性檢查時生效，無需重新掃描名單",
     unsavedTitle: "未儲存修改",
     unsavedSwitch: (label: string) =>
       `${label} 有未儲存的修改，確定放棄並切換？`,
@@ -1991,7 +2073,7 @@ const zhTW: Dict = {
     saveBtn: "儲存",
     closeBtn: "關閉",
     saveHint: "儲存前會校驗映射並原子寫入；非法內容不會寫入",
-    savedStatus: "已儲存 ✓ 下次掃描 / 替換即生效",
+    savedStatus: "已儲存 ✓ 建議重新掃描名單：國籍顯示與替換抽圖才會用上新對照表",
     unsavedTitle: "未儲存修改",
     unsavedClose: "國籍對照表有未儲存的修改，確定關閉？",
   },
@@ -2009,6 +2091,8 @@ const en: Dict = {
     warning: "Warning",
     /** 结构化错误里 userAction 的引导词（如「建议：检查 API Key」）。 */
     suggestion: "Suggestion: ",
+    /** 轻量任务互斥：上一条扫描/检查还没结束就再次触发时的提示。 */
+    taskBusy: "Another task is still running — wait for it to finish.",
   },
 
   /** 根组件：替换结束的系统提示 */
@@ -2023,13 +2107,16 @@ const en: Dict = {
     archive: "Profiles",
     replace: "Face replacement",
     ai: "AI avatars",
+    navAria: "Switch workbench",
     /** 顶栏右端作用域回显：档名与组名之间的分隔符（组为空时只显示档名） */
     scopeSep: " · ",
     /** 无头像包组时的回显占位（侧栏还没关联目录） */
     scopeNoGroup: "No facepack",
-    /** chip status tooltip (two states: green = ready / orange = not ready) */
+    /** chip status tooltip (four states: green = normal / teal = running / orange = blocked / red = failed) */
     stateOk: "Ready",
     stateWarn: "Not ready — click to see what is missing",
+    stateRunning: "Running: a task is in progress on this workbench",
+    stateFailed: "Last operation failed — click for the reason and retry",
   },
 
   /** 侧栏底部主题切换 */
@@ -2052,6 +2139,7 @@ const en: Dict = {
   help: {
     title: "Documentation",
     subtitle: "Built-in tutorial and FAQ, available offline",
+    openFailed: "Could not open the help window. Try again or restart the app.",
     tutorialTab: "Tutorial",
     faqTab: "FAQ",
     searchPlaceholder: "Search sections or keywords…",
@@ -2082,6 +2170,7 @@ const en: Dict = {
       `Delete profile "${name}" and all its group configs and mapping backups?`,
     deleteProfileTitle: "Delete profile",
     groupSection: "Facepacks (groups)",
+    linkBtn: "Link directory",
     linkNewHint: "Link a new facepack directory",
     linkBrowseHint: 'Click "Activate" first before linking a facepack',
     linkDialogTitle: "Link facepack directory",
@@ -2089,6 +2178,7 @@ const en: Dict = {
       'Click "Activate" first before switching the current group (currently previewing)',
     deleteGroupBrowseHint: "Activate the profile first before deleting a group",
     deleteGroupBtn: "Delete group",
+    deleteGroupDelTip: "Delete linked facepack",
     deleteGroupConfirm: (dir: string) =>
       `Delete the group and its mapping backup?\n${dir}`,
     deleteGroupTitle: "Delete group",
@@ -2108,6 +2198,7 @@ const en: Dict = {
     fmSet: "FM ✓",
     fmUnset: "No FM",
     emptyGroups: "No facepacks yet. Click ＋ above to link a facepack directory.",
+    globalSection: "Global settings",
     linkHome: "Home",
     linkTutorial: "Tutorial",
     linkFaq: "FAQ",
@@ -2117,12 +2208,23 @@ const en: Dict = {
   /** 「当前任务」卡：路径展示、完整性检查、扫描、规则配置入口 */
   setup: {
     cardTitle: "Current task",
-    imgDirLabel: "Facepack:",
-    rtfLabel: "RTF roster:",
-    xmlLabel: "config.xml:",
+    imgDirLabel: "Facepack folder:",
+    packXmlLabel: "Facepack config.xml:",
+    packXmlPlaceholder: "No config.xml in the facepack yet (generated by replacement)",
+    openXmlBtn: "Open file",
+    openPackXmlHint: "Open the folder containing the facepack's config.xml",
+    readPackXmlHint:
+      "Parse the facepack's config.xml and view the current mappings under Snapshot preview",
+    rosterSourceLabel: "Roster source:",
+    sourceRtf: "RTF",
+    sourceFm: "FM24 save",
+    sourceMemory: "Running game",
+    currentFileLabel: "Current file:",
+    memoryPathValue: "Running FM24 (no file path needed)",
+    xmlLabel: "Save config.xml:",
     imgDirPlaceholder: "No facepack directory linked",
-    rtfUnsetValue: "Not set",
-    xmlPlaceholder: "No facepack linked (generated by replacement)",
+    fileUnsetValue: "Not set",
+    xmlPlaceholder: "No save snapshot yet (generated by replacement)",
     noGroupHint: "Link a facepack directory first",
     checkIntegrityBtn: "Check integrity",
     checkIntegrityHint:
@@ -2139,18 +2241,28 @@ const en: Dict = {
     scanRtfHint:
       "Parse the RTF and fill the roster preview (result written to the log)",
     selectFmDialogTitle: "Select FM save",
-    scanFmFileBtn: "Scan .fm save",
-    scanFmFileHint:
-      "Pick a .fm save and scan it immediately; the result refreshes the player/staff cache",
+    selectFmBtn: "Select save",
+    selectFmHint: "Select an FM24 .fm save (used for roster scanning)",
     selectFmBrowseHint:
-      'Click "Activate" first before scanning a .fm save (currently previewing)',
-    readMemoryBtn: "Read running game",
+      'Click "Activate" first before selecting a .fm save (currently previewing)',
+    scanFmBtn: "Scan save",
+    scanFmHint:
+      "Parse the current .fm save; the result refreshes the player/staff cache",
+    selectFmFirstHint: "Select a .fm save first",
+    /** Why other write actions are disabled in browse preview mode. */
+    browseWriteHint:
+      "Browse preview: write actions only apply to the activated save and facepack — click Activate first.",
+    scanFailedKeep: (source: string, total: number) =>
+      `Scan failed. The roster is still the last scan ("${source}", ${total} entries).`,
+    sourceLabelRtf: "RTF roster",
+    sourceLabelFm: "FM save",
+    sourceLabelMemory: "Running game",
+    readMemoryBtn: "Read game",
     readMemoryHint:
       "Scan the memory of the running FM process; the result refreshes the player/staff cache (no .fm save needed)",
     viewConfigBtn: "Read snapshot",
     viewConfigHint:
       "Parse the savegame XML snapshot and view the mapping list under Snapshot preview",
-    viewSnapshotBtn: "Open location",
     viewSnapshotHint: "Open the directory containing the savegame XML snapshot",
     noGroupGuide:
       'Link a facepack directory under "Facepacks (groups)" on the left, or click an existing group.',
@@ -2207,7 +2319,7 @@ const en: Dict = {
     clearResults: "Clear",
     clearResultsTitle: "Clear all generation results of this session",
     clearResultsConfirm: (n: number) =>
-      `Clear the ${n} generation results of this session? Temporary images will be deleted; any not saved manually cannot be recovered.`,
+      `Clear the ${n} generation results of this session? This only removes them from the result list and frees preview memory; persistent records stay visible and temporary images on disk are not deleted.`,
     template: "Prompt template",
     manageTemplate: "Manage templates",
     /** 模板管理弹窗：变量胶囊（点击在正文光标处插入占位符） */
@@ -2334,7 +2446,7 @@ const en: Dict = {
       queryMiss: (uid: string) => `No player found for UID ${uid}`,
       /** 名单未扫描时的就绪卡：直达存档资料台 */
       scanFirst:
-        "The roster has not been scanned yet: scan the RTF in the Profiles workbench first to generate by player",
+        "The roster has not been scanned yet: scan an RTF, scan a .fm save, or read the running game in the Profiles workbench — any one is enough to generate by player",
       goArchive: "Go to Profiles",
       /** 资料降级：uid 不在当前名单（可能来自上一次扫描），仅姓名/UID 可信 */
       noProfile:
@@ -2358,6 +2470,11 @@ const en: Dict = {
       pathHint:
         "Path is relative to the _generated folder; use / for nested pools. The file name is de-duplicated automatically.",
       cancelBtn: "Cancel",
+      profileLabel: "Profile",
+      groupLabel: "Facepack",
+      backupLabel: "Back up config.xml before writing",
+      scopeMismatch:
+        "The target scope changed, so this write was rejected. Reopen the save dialog to reconfirm the target.",
       ok: (name: string) => `Saved and replaced ${name}'s avatar`,
       notMapped: (name: string) =>
         `The image was saved under _generated, but the mapping could not be written: the current facepack's config.xml is missing or malformed. Check the facepack and retry.`,
@@ -2565,6 +2682,11 @@ const en: Dict = {
       /** Why the start button is disabled while config.xml is being written. */
       startBlockedBusy:
         "config.xml is being written (replace or automatic replace in progress). Start generation after it finishes.",
+      /** Store-level re-entry guard: the queue is already running. */
+      alreadyRunning: "The queue is already running — wait for it to finish before starting again.",
+      /** Its own line in the start confirmation: the queue does not record the enqueue-time scope. */
+      startScopeTarget: (profile: string, group: string) =>
+        `Writing to: ${profile}${group ? " / " + group : ""}`,
       startConfirm: (n: number) =>
         `Start batch generation of ${n} queued tasks? Each will call the provider API and incur charges.`,
       /** Only the checked queue entries run; the rest stay queued. */
@@ -2672,7 +2794,7 @@ const en: Dict = {
     needGroup: "Select a facepack",
     needRtf: "Set the RTF roster",
     needRoster:
-      "Build the player/staff roster cache first (read the running game or scan a .fm save)",
+      "Build the player/staff roster cache first (scan an RTF, read the running game, or scan a .fm save — any one works)",
     todoPrefix: "Still needed:",
     missingDirsTitle: "Missing directories",
     missingDirsConfirm: (standard: number, count: number) =>
@@ -2749,11 +2871,13 @@ const en: Dict = {
     /** 混合名单下第 15 列「全部」视图的表头：两种语义并列（三字典同值，不逐词翻译）。 */
     rosterViewMixedHeader: "所在地 / 偏好工作",
     emptyHint:
-      'Run "Replace faces" or "Scan RTF" to preview the roster here (most recent parse).',
+      'Run "Replace faces", or scan an RTF / .fm save / the running game, to preview the roster here (most recent parse).',
     /** 缓存里没有匹配当前筛选条件的记录（与快照预览的 noMatchHint 同款语义）。 */
     noMatchHint: "No matching players.",
     /** 替换台「拓展列」开关：补齐仅拓展名单才有的字段列 */
     extCols: "Extra columns",
+    /** Sorting clicked while streaming: intent recorded, applied once loading finishes */
+    sortPending: "Roster loading — sorting will be applied when it finishes",
   },
 
   /** 单人预览/微调（PlayerViewer） */
@@ -2764,16 +2888,14 @@ const en: Dict = {
     hint: "Enter a keyword and press Enter to search",
 
     searchBtn: "Search",
-    /** 命中多个时的前后切换（到头即禁用） */
+    /** 前后切换（多命中时在命中集内，0/1 命中时在整份名单内；到头即禁用） */
     prevMatch: "Previous",
     nextMatch: "Next",
     colMapping: "Current mapping",
     /** 拓展名单第 19 列起的用户自定义列（后端只保留原文，无表头名，按序号命名）。 */
     extraField: (n: number) => `Custom ${n}`,
     noImage: "No image",
-    imgPlaceholder: "Enter a new image path…",
-    imgPathAria: "Replacement image path",
-    browseBtn: "Browse",
+    browseBtn: "Choose avatar",
     replaceBtn: "Replace",
     /** 重掷替换：按标准规则给该球员重新抽图（后端固定重抽语义） */
     resetBtn: "Re-roll",
@@ -2825,6 +2947,8 @@ const en: Dict = {
     std2Label: "Standard 2 (14 ethnicity directories)",
     std3Label: "Standard 3 (fine-grained directories)",
     title: "Rule configuration",
+    openDirBtn: "Open rules folder",
+    openDirHint: "Open the folder that holds the rule files (the app data directory in a real install)",
     kicker: (standard: number, dirs: number) => `STANDARD ${standard} · ${dirs} DIRECTORIES`,
     sourceBtn: "Source",
     structuredBtn: "Structured",
@@ -2838,7 +2962,7 @@ const en: Dict = {
     saveBtn: "Save",
     closeBtn: "Close",
     saveHint: "JSON format is validated before saving; invalid content is not written",
-    savedStatus: "Saved ✓ — takes effect on the next replacement / integrity check",
+    savedStatus: "Saved ✓ — applies to the next replacement and integrity check; no roster rescan needed",
     unsavedTitle: "Unsaved changes",
     unsavedSwitch: (label: string) =>
       `${label} has unsaved changes. Discard them and switch?`,
@@ -3025,7 +3149,7 @@ const en: Dict = {
     saveBtn: "Save",
     closeBtn: "Close",
     saveHint: "Mappings are validated and written atomically; invalid content is not saved",
-    savedStatus: "Saved ✓ — takes effect on the next scan / replacement",
+    savedStatus: "Saved ✓ — rescan the roster so nationality names and ethnicity picks use the new table",
     unsavedTitle: "Unsaved changes",
     unsavedClose: "The nationality table has unsaved changes. Discard them and close?",
   },

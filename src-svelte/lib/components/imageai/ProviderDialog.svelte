@@ -15,6 +15,8 @@
 
   let { open = $bindable(false) }: { open?: boolean } = $props();
   let editing = $state<ProviderConfig | null>(null);
+  /** 保存中：双击「保存」会连发两轮 save_provider + set_provider_key，用它在入口与按钮上双重挡住。 */
+  let saving = $state(false);
   /** 展开编辑能力的模型下标（-1 = 全收起）；一次只展开一个，清单可能有十几个模型 */
   let expandedIdx = $state(-1);
   /** Key 输入（不回显已存值）：非空＝保存时写入/替换。 */
@@ -100,8 +102,10 @@
   };
 
   /** 原生 DashScope 多模态生成协议（文生图/图生图）的参数并集 + 另两套协议专有行。
-   *  勾选只表达「这个模型收不收这个参数」，值域/约束是这条协议的固有属性。 */
-  const CAP_ROWS: CapRow[] = [
+   *  勾选只表达「这个模型收不收这个参数」，值域/约束是这条协议的固有属性。
+   *  【为什么是 $derived】行上的 label/hint/placeholder 都读 t.*，写成普通常量会在实例初始化时
+   *  冻结语言快照，切换语言后字段名与提示仍停在旧语言。 */
+  const CAP_ROWS: CapRow[] = $derived([
     {
       key: "prompt",
       label: t.gen.capProtoPrompt,
@@ -233,7 +237,7 @@
       bind: "supportsOutputFormat",
       subs: [],
     },
-  ];
+  ]);
 
   /** 行集合由「服务商协议」决定（适配器 build_* 实际发送的字段为准），模型只决定行上的勾选：
    *  dashscope = 原生多模态生成并集（含异步）；openai = OpenAI 官方参数 + 百炼兼容模式平铺在
@@ -350,7 +354,8 @@
   }
 
   async function onSave() {
-    if (!editing) return;
+    if (!editing || saving) return;
+    saving = true;
     try {
       // 丢掉模型名留空的行（点了「添加模型」但没填的），避免写入空模型名
       editing.models = editing.models.filter((m) => m.model.trim());
@@ -368,6 +373,8 @@
       editing = null;
     } catch (e) {
       await showError(e); // 保存失败必须弹窗，不能静默
+    } finally {
+      saving = false;
     }
   }
 
@@ -674,7 +681,7 @@
       <div class="modal-foot">
         {#if editing}
           <button class="btn" onclick={() => (editing = null)}>{t.gen.back}</button>
-          <button class="btn primary" onclick={onSave}>{t.gen.save}</button>
+          <button class="btn primary" onclick={onSave} disabled={saving}>{t.gen.save}</button>
         {:else}
           <button class="btn" onclick={() => startNew()}>{t.gen.addProvider}</button>
           <button class="btn primary" onclick={() => (open = false)}>{t.gen.done}</button>
@@ -877,20 +884,10 @@
     flex: none;
     width: auto;
   }
-  /* 两态支持位（调用方式 = 同步/异步）：复用全局 .seg3 的几何，
-     在能力表里压到与输入框同高（外层 30px、内边距 2px、按钮竖向 padding 归零靠 stretch 撑满） */
+  /* 两态支持位（调用方式 = 同步/异步）：不再另设紧凑变体，统一沿用全局 .seg3 */
   .cap-mode {
     flex: none;
     width: 124px;
-    height: var(--control-h);
-    padding: 2px;
-    align-items: stretch;
-  }
-  .cap-mode button {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0 var(--sp-3);
   }
   .cap-k {
     color: var(--text-3);

@@ -1,8 +1,8 @@
 /** AI 生图工作台状态（runes）。配置来自后端双来源文件，Key 不经前端持久化；
  *  queue 是后端快照的镜像（唯一写入方 setQueue），事件订阅为进程级（App 挂载时调用 initQueueListeners 一次）。 */
-import { listen } from '@tauri-apps/api/event';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { api } from '../services/api';
-import { appStore, refreshSnapshot } from './app.svelte';
+import { appStore, onScopeReset, refreshAfterMappingWrite, refreshSnapshot } from './app.svelte';
 import { loadImageBlobUrl } from '../services/images';
 import { t } from '../text';
 import type {
@@ -178,7 +178,7 @@ function tierToPixel(rules: SizeRules | null | undefined): string {
  * 切模型时把尺寸收口成新模型**真能接受**的字面量——只在「跨形态」时归位，同形态一律原样返回。
  *
  * 为什么必须归位：档位串（`1K`）发给只认像素的模型（z-image、千问 3.0 一类）会被厂商判非法，
- * `start_queue` 按整批拦下；反向（像素值发给只认档位的火山 Seedream）同理。
+ * `start_queue` 执行到该条目时拒绝；反向（像素值发给只认档位的火山 Seedream）同理。
  * 为什么同形态不动：值可能不在新预设里，但那是用户有意挑的自定义尺寸，UI 会落在「自定义…」
  * 并走 `sizeRules` 校验（既有设计，别顺手改成「不在预设就归位」）。
  *
@@ -357,14 +357,37 @@ export const imageaiStore = $state({
   },
 });
 
+/** 作用域变更（切档/切组/换名单）时作废数据源球员：旧 UID 在新档里可能根本没有这个人，
+ *  留着会让数据源卡显示一个查不到的球员，生成时又按新作用域解释该 UID。 */
+onScopeReset(() => {
+  imageaiStore.sourcePlayer = null;
+});
+
+/** 是否符合「写盘中的忙碌」：后端 replacing 与「全自动收尾替换」共用这一个判据。
+ *  自动替换开始事件先置 queueAutoReplacing，异步 refreshSnapshot 才让 snapshot.replacing 变 true，
+ *  中间这段时间若只看 appStore.busy，扫描/路径设置按钮仍可点。SetupCard 等卡据此禁用。 */
+export function writeBusy(): boolean {
+  return (appStore.busy ?? false) || imageaiStore.queueAutoReplacing;
+}
+
 /** 在途加载承诺：名单预览入队与 AI 面板挂载可能同时触发加载（或用户连点），共享同一次 IPC；
  *  失败后承诺清空，允许下次进入时重试。 */
 let loadPromise: Promise<void> | null = null;
 
-/** 拉取后端配置并选中默认服务商/模板；config 已水合时立即兑现，保留面板 onMount 的懒加载语义。 */
+/** 完整初始化是否已跑完（config + Key 状态 + 模板应用 + 画廊）。
+ *  【为什么要单独一个标记】config 一赋值就非空，若拿它当「已水合」，另一个调用方会看到 config
+ *  就去用尚未归位的 provider/模板/画廊状态。 */
+let hydrated = false;
+/** 持久画廊记录是否成功载入过：失败后允许下次进入 AI 台重试，而不是只能等队列收尾刷新。 */
+let galleryLoaded = false;
+
+/** 拉取后端配置并选中默认服务商/模板；完整水合过时立即兑现，保留面板 onMount 的懒加载语义。 */
 export function loadImageState(): Promise<void> {
-  if (imageaiStore.config) return Promise.resolve();
+  // config 被清空（重置/换环境）即视为未水合：重新走一遍完整初始化
+  if (hydrated && imageaiStore.config) return Promise.resolve();
   if (!loadPromise) {
+    hydrated = false;
+    galleryLoaded = false; // 重新水合时记录也要重拉
     loadPromise = (async () => {
       imageaiStore.config = await api.getImageAiState();
       // Key 已加密落盘：后端只回「哪些服务商配了 Key」（id 列表），据此点亮 keysSet。
@@ -383,10 +406,11 @@ export function loadImageState(): Promise<void> {
       if (tpl) await applyTemplate(tpl.id);
       // 画廊记录与 config 同批拉取；记录是次要信息，失败不阻断工作台可用性。
       try {
-        await loadGalleryRecords();
+        await ensureGalleryLoaded();
       } catch {
-        // 忽略：config 已水合，记录留待下次进入工作台时重试
+        // 忽略：galleryLoaded 仍为 false，下次进入 AI 台时 ensureGalleryLoaded 会重试
       }
+      hydrated = true;
     })().finally(() => {
       loadPromise = null;
     });
@@ -394,28 +418,39 @@ export function loadImageState(): Promise<void> {
   return loadPromise;
 }
 
+/** 载入持久画廊记录（已成功载过则跳过）。失败向上抛，调用方决定是否提示；
+ *  另有一个静默调用点（进入 AI 台时），保证首次失败后还能重试。 */
+export async function ensureGalleryLoaded(): Promise<void> {
+  if (galleryLoaded) return;
+  await loadGalleryRecords();
+  galleryLoaded = true;
+}
+
 /** 载入持久画廊记录并预读成 blob URL。
  *  只收**图还在**的记录：`imageAvailable=false` / 无 path（会话临时目录已被清理）或字节读不出来的，
  *  渲染出来只是一个「图片已不在」的空框，一排空框对用户没有信息量，直接不进画廊。
  *  单张读取失败只跳过该张，不阻塞整批。 */
-async function loadGalleryRecords() {
+/** 画廊刷新代次：队列收尾、自动替换汇总、进入工作台都可能同时触发，只认最后一次的结果，
+ *  否则较早完成的一次会覆盖较新记录、还会回收另一轮刚建立的 blob URL。 */
+let gallerySeq = 0;
+
+export async function loadGalleryRecords() {
+  const seq = ++gallerySeq;
   const items = await api.getGallery();
+  if (seq !== gallerySeq) return; // 过期的一轮：还没建任何 URL，直接放弃
   const recs: GeneratedImage[] = [];
   for (const it of items) {
     if (!it.imageAvailable || !it.path) continue;
-    let url = '';
-    try {
-      url = await loadImageBlobUrl(it.path);
-    } catch {
-      continue; // 读不出字节与「图已不在」等价：跳过，不留空框
-    }
+    // 【不预读字节】记录先只带元数据上屏，图片由可见卡片按需取（ensureGalleryImage）。
+    // 旧实现为每张历史图建立 blob：进一次 AI 台就是「历史张数 × 整图字节」的读取与常驻内存，
+    // 几十张以后首屏明显卡顿，且绝大多数图用户根本不会看。
     // savedPath/savedName 来自 GalleryItem（Rust 的 #[serde(flatten)] 把记录字段平铺到顶层）；
     // 后端对从未保存过的记录省略该键，这里统一收敛成 null，渲染端只判空。
     // uid/name 必须透传：画廊卡要靠它把图保存回自己的球员（丢了就只能靠工作台手选）。
     recs.push({
       id: it.id,
       path: it.path,
-      url,
+      url: '',
       imageAvailable: it.imageAvailable,
       removable: false,
       savedPath: it.savedPath ?? null,
@@ -433,6 +468,35 @@ async function loadGalleryRecords() {
   imageaiStore.records = recs;
 }
 
+/** 正在读取的图片 id：同一张图被快速滚过多次时只读一次（IntersectionObserver 会重复触发）。 */
+const galleryLoading = new Set<string>();
+
+/** 按需取图：卡片进入可见区时调用，读字节 → 建 blob URL → 写回该条记录。
+ *  - 只读 `imageAvailable !== false` 且还没 URL 的记录；
+ *  - 读取期间记录被整表替换（队列收尾/重新进工作台）：立刻回收，不回写到新表；
+ *  - 读不出来 = 图已不在：置 imageAvailable=false，卡片转占位，不再反复重试。 */
+export async function ensureGalleryImage(id: string): Promise<void> {
+  const rec =
+    imageaiStore.records.find((r) => r.id === id) ?? imageaiStore.results.find((r) => r.id === id);
+  if (!rec || rec.url || !rec.path || rec.imageAvailable === false) return;
+  if (galleryLoading.has(id)) return;
+  galleryLoading.add(id);
+  try {
+    const url = await loadImageBlobUrl(rec.path);
+    const current =
+      imageaiStore.records.find((r) => r.id === id) ?? imageaiStore.results.find((r) => r.id === id);
+    if (!current) {
+      URL.revokeObjectURL(url); // 记录已被换掉：这张 URL 没有人会回收了
+      return;
+    }
+    current.url = url;
+  } catch {
+    rec.imageAvailable = false; // 与「图已不在」等价：转占位，避免滚动时反复重试
+  } finally {
+    galleryLoading.delete(id);
+  }
+}
+
 /** 采样步数 / 引导系数随模型归位：支持则回模型声明默认值，不支持则留空（不发送）。 */
 function resetStepsGuidance() {
   const caps = imageaiStore.modelInfo?.capabilities;
@@ -441,7 +505,15 @@ function resetStepsGuidance() {
     caps?.supportsGuidance && caps.guidanceDefault ? String(caps.guidanceDefault) : '';
 }
 
+/** 顶部服务商 / 模型下拉在参数卡之外，不会触发卡内的 onCardEdited：
+ *  换服务商或模型就等于换这条任务要发的请求，已确认标记必须打回未确认。 */
+function clearConfirmedForSelected() {
+  const id = imageaiStore.queueSelectedId;
+  if (id) delete imageaiStore.queueConfirmedIds[id];
+}
+
 export function selectProvider(id: string) {
+  clearConfirmedForSelected();
   imageaiStore.providerId = id;
   imageaiStore.model = imageaiStore.provider?.defaultModel ?? '';
   // 尺寸从新模型的首个预设起步；预设为空（自由尺寸模型，只有 sizeRules）时按该模型声明的像素
@@ -484,11 +556,20 @@ export async function deleteProvider(id: string) {
   ensureProviderValid();
 }
 
-/** providerId 悬空时回退默认服务商，模型/尺寸等派生值经 selectProvider 一并归位。 */
+/** providerId 悬空时回退默认服务商；服务商还在但当前模型被删掉时回退该服务商的默认模型。
+ *  【为什么要管 model】删除模型只顺移服务商自己的 defaultModel，不碰 imageaiStore.model：
+ *  留着悬空 model 会让能力位/尺寸/提示词上限全空，生成被后端拒，界面却仍能点。 */
 function ensureProviderValid() {
   const cfg = imageaiStore.config;
-  if (!cfg || cfg.providers.some((p) => p.id === imageaiStore.providerId)) return;
-  selectProvider(cfg.settings.defaultProviderId || 'openai');
+  if (!cfg) return;
+  if (!cfg.providers.some((p) => p.id === imageaiStore.providerId)) {
+    selectProvider(cfg.settings.defaultProviderId || 'openai');
+    return;
+  }
+  const p = cfg.providers.find((x) => x.id === imageaiStore.providerId);
+  if (p && imageaiStore.model && !p.models.some((m) => m.model === imageaiStore.model)) {
+    selectModel(p.defaultModel || p.models[0]?.model || '');
+  }
 }
 
 export async function saveTemplate(template: PromptTemplate) {
@@ -510,11 +591,12 @@ async function ensureTemplateValid() {
 }
 
 export function selectModel(model: string) {
+  clearConfirmedForSelected();
   imageaiStore.model = model;
   const caps = imageaiStore.modelInfo?.capabilities;
   // 尺寸只在**跨形态**时归位（档位串 1K/2K ↔ 像素 1024x1024，判据见 fitSizeToModel）：
   // 同形态内继续沿用旧值——原值不在新预设里也不动，UI 落「自定义…」，用户可能是有意沿用；
-  // 跨形态必须换，否则发出去的是新模型根本不认的字面量（start_queue 整批拦下）。
+  // 跨形态必须换，否则发出去的是新模型根本不认的字面量（start_queue 执行到该条目时拒绝）。
   imageaiStore.size = fitSizeToModel(imageaiStore.size, caps);
   if (caps && imageaiStore.n > caps.maxN) imageaiStore.n = caps.maxN;
   // 改写默认值逐模型不同（z-image 关，开启即思考模式、单价翻倍）：切模型归位。
@@ -531,12 +613,17 @@ export function selectModel(model: string) {
   imageaiStore.callMode = 'sync';
 }
 
+/** 模板渲染代次：快速连切模板时只让最后一次的渲染结果回填输入框。
+ *  rerollCore 有 UID 守卫，但切模板改的是 templateId，与数据源无关，需要自己的序号。 */
+let templateSeq = 0;
+
 /** 选模板：回填负向文案，并把正文经后端组装一次写进输入框（与生成前同一实现）。
  *  有数据源时按该球员记录组装（含本轮随机细节），否则只把占位符展开成默认值。
  *  失败向上抛给调用方弹窗。 */
 export async function applyTemplate(id: string) {
   const tpl = imageaiStore.config?.templates.find((x) => x.id === id);
   if (!tpl) return;
+  const seq = ++templateSeq;
   imageaiStore.templateId = id;
   imageaiStore.negative = tpl.negative;
   const sp = imageaiStore.sourcePlayer;
@@ -544,10 +631,12 @@ export async function applyTemplate(id: string) {
     const rendered = sp
       ? await api.previewPrompt(sp.uid, id)
       : await api.renderPrompt(tpl.body);
+    if (seq !== templateSeq) return; // 已被更晚的一次切模板取代：不覆盖新模板的正文
     imageaiStore.prompt = rendered.text;
     imageaiStore.promptDefaults = rendered.defaulted; // 「这些说法来自模板兜底」的提示源
     imageaiStore.promptDirty = false;
   } catch (e) {
+    if (seq !== templateSeq) return; // 过期请求的失败不再打扰用户
     // 失败时正文退回模板原文，不留上一个模板的残文；错误仍向上抛。
     imageaiStore.prompt = tpl.body;
     imageaiStore.promptDefaults = [];
@@ -711,8 +800,18 @@ export async function saveAndReplace(
   relTarget?: string,
   uid?: string | null,
   name?: string | null,
+  // 弹窗里确认过的写入参数：备份开关可当场改（默认取全局开关）；
+  // profile/group 是确认时的作用域，后端在写锁内比对，防止「看着 A 写进 B」。
+  opts?: { backup?: boolean; profile?: string; group?: string },
 ) {
-  return api.saveAndReplace(imageId, saveTargetUid(uid), appStore.saveBackup, relTarget);
+  return api.saveAndReplace(
+    imageId,
+    saveTargetUid(uid),
+    opts?.backup ?? appStore.saveBackup,
+    relTarget,
+    opts?.profile,
+    opts?.group,
+  );
 }
 
 /** 取「保存并替换」的默认落点（池 + 命名模板，后端已避让），供弹窗预填与展示。
@@ -866,7 +965,25 @@ function nextQueueBatchId(): string {
  *  【全自动 = 收尾整批替换】autoReplace 与备份开关随启动交给后端，作用域（档/组）也由后端
  *  在这一刻固化：收尾后**一次**写盘（一轮改写 + 一份备份，不再逐张走「保存并替换」），
  *  运行中切档/切组不影响本批；结果经 gen:queue:autoreplace 汇总推送（见 initQueueListeners）。 */
+/** 启动请求在途标志：同一轮渲染里连点「启动」会发出两条 start_queue，
+ *  第二次失败还会把前一次写入的 queueBatchId 清成 null。命令返回前的重入一律拒绝。 */
+let queueStarting = false;
+
 export async function queueStart(ids?: string[]) {
+  // 【重入保护】只挡「启动请求在途」：连点两次时第二次必须等第一次返回；
+  // 不依据 queueRunning 镜像判断，镜像可能滞后于后端，也会挡住有意重启下一批的合法路径。
+  if (queueStarting) throw new Error(t.gen.queue.alreadyRunning);
+  queueStarting = true;
+  // 记下调用前的批次 id：失败时要「恢复」而不是「置空」——若上一批仍在跑，置空会切断它
+  // 收尾事件（两者都按 batchId 比对）与本界面的关联，写盘态再也解不开。
+  const prevBatchId = imageaiStore.queueBatchId;
+  // 乐观清空前的展示态也要留底：启动失败若不还原，「写盘中」护栏（writeBusy）会凭空变假，
+  // 上一次自动替换的汇总/摘要也会被清掉。
+  const prevRunning = imageaiStore.queueRunning;
+  const prevFinished = imageaiStore.queueFinished;
+  const prevAutoReplace = imageaiStore.queueAutoReplace;
+  const prevAutoReplacing = imageaiStore.queueAutoReplacing;
+  const prevCancelling = imageaiStore.queueCancelling;
   // 先换批次 id 再清状态：旧批的 start/汇总事件从此 id 不匹配，不会污染新批界面。
   const batchId = nextQueueBatchId();
   imageaiStore.queueBatchId = batchId;
@@ -874,18 +991,28 @@ export async function queueStart(ids?: string[]) {
   imageaiStore.queueAutoReplace = null; // 上一次的自动替换汇总一并收起
   imageaiStore.queueAutoReplacing = false; // 上一轮的「正在写入」态不得带进新一批
   imageaiStore.queueCancelling = false; // 上一轮的取消过渡态不得带进新一批
+  imageaiStore.queueRunning = true; // 在 await 前置位，极快完成的事件也不会被迟到的 resolve 覆盖
   try {
     await api.startQueue(ids, imageaiStore.queueAutoConfirm, appStore.saveBackup, batchId);
   } catch (e) {
-    // 启动失败：清掉本次 id（旧批事件也会因 id 不匹配被丢弃），让下一次启动重新生成。
-    imageaiStore.queueBatchId = null;
+    // 启动失败：把 await 前动过的状态整体还原。仍只在「本次还持有这个 id」时还原——
+    // 期间若已有更新的一批写好 id，说明本次已被取代，不能拿旧值盖掉新批。
+    if (imageaiStore.queueBatchId === batchId) {
+      imageaiStore.queueBatchId = prevBatchId;
+      imageaiStore.queueRunning = prevRunning;
+      imageaiStore.queueFinished = prevFinished;
+      imageaiStore.queueAutoReplace = prevAutoReplace;
+      imageaiStore.queueAutoReplacing = prevAutoReplacing;
+      imageaiStore.queueCancelling = prevCancelling;
+    }
     throw e;
+  } finally {
+    queueStarting = false;
   }
-  imageaiStore.queueRunning = true;
 }
 
 /** 逐条确认后的参数写回后端队列：后端只改排队中的条目，返回的全量快照整份替换本地镜像。
- *  参数合法性不在这里校验——启动时后端 `validate_entries` 会整批拦下不合规的条目。 */
+ *  参数合法性不在这里校验——后端会在队列执行到该条目时校验。 */
 export async function queueApplyEdits(edits: { id: string; req: GenRequest }[]) {
   setQueue(await api.updateQueueEntries(edits));
 }
@@ -1004,7 +1131,7 @@ export function queueClearSelection() {
  *  身份字段（uid/name/国籍/俱乐部）从条目续上：表单不含这些，也不该被改动。
  *  模板 id 却取**当前表单值**：借用期间模板选择器仍可用，换模板会把提示词重渲染成新模板的产出，
  *  此时若仍写回条目的旧 templateId，画廊记录会记错「这段文本来自哪个模板」。
- *  失败（IPC/锁等异常）原样抛给调用方展示；参数合法性不在这里判——启动时 `validate_entries` 兜底。 */
+ *  失败（IPC/锁等异常）原样抛给调用方展示；参数合法性不在这里判——队列执行到该条目时校验。 */
 export async function queueConfirmEntry(id: string): Promise<void> {
   const entry = imageaiStore.queue.find((e) => e.id === id);
   if (!entry) return;
@@ -1117,9 +1244,11 @@ export function isRetryableErrorKind(kind?: GenErrorKind | null): boolean {
   return kind === 'network' || kind === 'rate_limited' || kind === 'provider' || kind === 'internal';
 }
 
-/** 单条重试：移除旧条目、用原参入一条新任务（id 由后端补发）；仅队列未运行时允许。 */
+/** 单条重试：移除旧条目、用原参入一条新任务（id 由后端补发）；仅队列未运行时允许。
+ *  【不是原子操作】remove 与 add 是两条命令：add 失败时旧条目已被删掉，若不补偿，界面上这条
+ *  「重试」会凭空消失。失败时先把本地镜像恢复成调用前，再按后端现状对齐一次。 */
 export async function queueRetry(entry: QueueEntry) {
-  await api.removeFromQueue([entry.id]);
+  const before = imageaiStore.queue;
   const fresh: QueueEntry = {
     ...entry,
     id: '',
@@ -1129,7 +1258,14 @@ export async function queueRetry(entry: QueueEntry) {
     errorKind: null,
     attempts: 0, // 全新任务：旧条目的尝试次数不得带入（后端 add 也会复位，这里显式对齐）
   };
-  setQueue(await api.addToQueue([fresh]));
+  try {
+    setQueue(await api.removeFromQueue([entry.id]));
+    setQueue(await api.addToQueue([fresh]));
+  } catch (e) {
+    imageaiStore.queue = before; // 先恢复界面，不让条目凭空消失
+    void queueQuery().catch(queueErrorHandler); // 再以服务端为准对齐（旧条目确实已被删）
+    throw e;
+  }
 }
 
 /** 是否展示「已重试 N 次」徽标：`attempts` 为总尝试次数（入队未跑为 0、首发为 1），
@@ -1153,6 +1289,8 @@ export function queueQuery() {
 // 现与 app.svelte.ts 的 initListeners 同口径：App 挂载调用一次，内部防重复，存活到进程结束。
 
 let queueListenersInited = false;
+/** 初始化承诺：并发调用共享同一次订阅，失败后清空以便重试。 */
+let queueInitPromise: Promise<void> | null = null;
 /** 后台刷新/订阅出错的出口：store 不碰 UI，弹窗由 App 注入。 */
 let queueErrorHandler: (e: unknown) => void = () => {};
 
@@ -1167,52 +1305,83 @@ function scheduleQueueRefresh() {
   }, QUEUE_REFRESH_THROTTLE_MS);
 }
 
-/** 订阅队列进度/收尾事件（App 挂载时调用一次）。启动即先 query 一次：QueueDock 未挂载也能同步队列现状。 */
-export async function initQueueListeners(onError: (e: unknown) => void): Promise<void> {
-  if (queueListenersInited) return;
-  queueListenersInited = true;
+/** 订阅队列进度/收尾事件（App 挂载时调用一次）。
+ *  【先订阅再回填】启动即 query 一次的全量快照改在订阅建立之后：查询窗口内的 progress/finished
+ *  已直接入账镜像，随后的快照只是同源幂等覆盖，不存在丢事件窗口。QueueDock 未挂载也能同步队列现状。
+ *  【失败可重试】任一 listen 失败会撤掉已建立的订阅再抛错，由 App 侧提示；下次挂载可重新订阅，
+ *  不会留下「部分订阅」状态。 */
+export function initQueueListeners(onError: (e: unknown) => void): Promise<void> {
+  if (queueListenersInited) return Promise.resolve();
+  if (queueInitPromise) return queueInitPromise;
   queueErrorHandler = onError;
-  void queueQuery().catch(onError);
-  await listen<QueueProgress>('gen:queue:progress', (e) => {
-    imageaiStore.queueProgress = e.payload;
-    if (e.payload.status === 'running') imageaiStore.queueRunning = true;
-    scheduleQueueRefresh();
-  });
-  await listen<QueueFinished>('gen:queue:finished', (e) => {
-    imageaiStore.queueFinished = e.payload;
-    imageaiStore.queueRunning = false;
-    // 收尾即「取消中」结束：此时不可能还有在跑条目。
-    imageaiStore.queueCancelling = false;
-    // 立即拉全量快照并撤掉挂起的节流查询，免得 120ms 后再打一次等价 IPC。
-    if (queueRefreshTimer) {
-      clearTimeout(queueRefreshTimer);
-      queueRefreshTimer = null;
+  queueInitPromise = (async () => {
+    const unlisteners: UnlistenFn[] = [];
+    try {
+      unlisteners.push(
+        await listen<QueueProgress>('gen:queue:progress', (e) => {
+          imageaiStore.queueProgress = e.payload;
+          if (e.payload.status === 'running') imageaiStore.queueRunning = true;
+          scheduleQueueRefresh();
+        }),
+      );
+      unlisteners.push(
+        await listen<QueueFinished>('gen:queue:finished', (e) => {
+          // 上一批迟到的收尾：手上持有当前批次 id 且不匹配就整体丢弃，免得清掉新批运行态/摘要。
+          // queueBatchId 为空（前端刚重启、后端旧批仍在收尾）时收下：清掉残留态比卡「运行中」安全。
+          if (imageaiStore.queueBatchId && e.payload.batchId !== imageaiStore.queueBatchId) return;
+          imageaiStore.queueFinished = e.payload;
+          imageaiStore.queueRunning = false;
+          // 收尾即「取消中」结束：此时不可能还有在跑条目。
+          imageaiStore.queueCancelling = false;
+          // 立即拉全量快照并撤掉挂起的节流查询，免得 120ms 后再打一次等价 IPC。
+          if (queueRefreshTimer) {
+            clearTimeout(queueRefreshTimer);
+            queueRefreshTimer = null;
+          }
+          void queueQuery().catch(queueErrorHandler);
+          // 批量生成把记录写进 gallery.json，但画廊只在进工作台时拉过一次：此处补拉，否则新产出的记录
+          // 要重进工作台才看得见（与队列快照同批刷新）。
+          galleryLoaded = false;
+          void ensureGalleryLoaded().catch(queueErrorHandler);
+        }),
+      );
+      // 「全自动」批次的收尾替换：开始事件先到（后端已持有写锁），汇总事件收尾。
+      // 逐张触发的旧实现已移除——后端收尾一次性应用（见 queueStart 的注释），前端只收结果。
+      // 两个事件都带 batchId：与当前批次不一致的一律丢弃，避免上一批迟到的事件挂到新批界面。
+      unlisteners.push(
+        await listen<AutoReplaceStart>('gen:queue:autoreplace:start', (e) => {
+          if (e.payload.batchId !== imageaiStore.queueBatchId) return;
+          imageaiStore.queueAutoReplacing = true;
+          // 同步刷新快照：让 appStore.busy（snapshot.replacing）也变为 true，
+          // 复用既有「替换中」禁用逻辑（ReplacePanel / PlayerViewer / SetupCard）。
+          void refreshSnapshot().catch(queueErrorHandler);
+        }),
+      );
+      unlisteners.push(
+        await listen<AutoReplaceEvent>('gen:queue:autoreplace', (e) => {
+          if (e.payload.batchId !== imageaiStore.queueBatchId) return;
+          imageaiStore.queueAutoReplacing = false;
+          // 只存展示字段（batchId 是内部关联标识）；0 条可写不展示汇总行，但仍要退出写入态。
+          const { total, applied, missed, failed } = e.payload.summary;
+          imageaiStore.queueAutoReplace = total > 0 ? { total, applied, missed, failed } : null;
+          // 替换给画廊记录补了保存落点，刷新让画廊即时可见；快照刷新解除 appStore.busy。
+          galleryLoaded = false;
+          void ensureGalleryLoaded().catch(queueErrorHandler);
+          // 与批量/单人替换走同一刷新出口：同时抬 snapshotVersion，快照预览与名单头像才会重取
+          void refreshAfterMappingWrite().catch(queueErrorHandler);
+        }),
+      );
+    } catch (e) {
+      for (const un of unlisteners) un();
+      throw e;
     }
-    void queueQuery().catch(queueErrorHandler);
-    // 批量生成把记录写进 gallery.json，但画廊只在进工作台时拉过一次：此处补拉，否则新产出的记录
-    // 要重进工作台才看得见（与队列快照同批刷新）。
-    void loadGalleryRecords().catch(queueErrorHandler);
+    // 订阅已建立才回填全量快照：窗口内事件不会丢（见函数头注释）。
+    void queueQuery().catch(onError);
+    queueListenersInited = true;
+  })().finally(() => {
+    queueInitPromise = null;
   });
-  // 「全自动」批次的收尾替换：开始事件先到（后端已持有写锁），汇总事件收尾。
-  // 逐张触发的旧实现已移除——后端收尾一次性应用（见 queueStart 的注释），前端只收结果。
-  // 两个事件都带 batchId：与当前批次不一致的一律丢弃，避免上一批迟到的事件挂到新批界面。
-  await listen<AutoReplaceStart>('gen:queue:autoreplace:start', (e) => {
-    if (e.payload.batchId !== imageaiStore.queueBatchId) return;
-    imageaiStore.queueAutoReplacing = true;
-    // 同步刷新快照：让 appStore.busy（snapshot.replacing）也变为 true，
-    // 复用既有「替换中」禁用逻辑（ReplacePanel / PlayerViewer / SetupCard）。
-    void refreshSnapshot().catch(queueErrorHandler);
-  });
-  await listen<AutoReplaceEvent>('gen:queue:autoreplace', (e) => {
-    if (e.payload.batchId !== imageaiStore.queueBatchId) return;
-    imageaiStore.queueAutoReplacing = false;
-    // 只存展示字段（batchId 是内部关联标识）；0 条可写不展示汇总行，但仍要退出写入态。
-    const { total, applied, missed, failed } = e.payload.summary;
-    imageaiStore.queueAutoReplace = total > 0 ? { total, applied, missed, failed } : null;
-    // 替换给画廊记录补了保存落点，刷新让画廊即时可见；快照刷新解除 appStore.busy。
-    void loadGalleryRecords().catch(queueErrorHandler);
-    void refreshSnapshot().catch(queueErrorHandler);
-  });
+  return queueInitPromise;
 }
 
 // ===================== 名单表格勾选（key=uid，切组/翻页不清空） ======================================================

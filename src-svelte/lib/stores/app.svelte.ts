@@ -3,11 +3,11 @@
  * appStore 集中持有后端快照与两条进度通道，派生 getter 单点维护核心业务规则，各组件只消费；
  * listen 订阅后端主动 emit 的事件（与命令 invoke 相反），initListeners 由 App 挂载时调用一次。
  */
-import { listen } from '@tauri-apps/api/event';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { api } from '../services/api';
 import { t } from '../text';
-import type { AppSnapshot, IntegrityResult, PlayerRecord, ProgressPayload, RtfScanResult, TaskProgressPayload } from '../types';
-import { appendLogBatch, clearDisplay, logStore } from './log.svelte';
+import type { AppSnapshot, IntegrityResult, PlayerPreview, PlayerRecord, ProgressPayload, RtfScanResult, TaskProgressPayload } from '../types';
+import { appendLogBatch, clearDisplay, filterLines, logStore, newerThanHistory, trimDisplay } from './log.svelte';
 
 /** 替换流水线的最终结果（'' = 尚未发生过替换）。事件载荷不含 ''，lastResult 初始值用它。 */
 export type ReplaceResult = 'finished' | 'cancelled' | 'failed' | '';
@@ -35,6 +35,9 @@ export const appStore = $state({
   /** 名单缓存的解析来源：kind 区分 RTF/.fm/游戏内存，path 是扫描当时的名单路径（内存路线为空）。
    *  来源只用于回显；替换消费现有缓存，不再按来源补扫。 */
   rosterSource: null as { kind: 'rtf' | 'fm' | 'memory'; path: string } | null,
+  /** 存档资料台的名单来源选择（'rtf' | 'fm' | 'memory'）：只决定「当前文件」行展示哪份输入，
+   *  不参与扫描/替换判定。存全局态：切工作台组件销毁重挂后仍保持上次选择。 */
+  rosterSourceTab: 'rtf' as 'rtf' | 'fm' | 'memory',
   /** 名单预览的视图过滤：'all' 全部 / 'player' 仅球员 / 'staff' 仅职员。
    *  纯前端视图态：切换只重算过滤，不触发重取、不作废 rosterReady；换代复位见 resetRosterView。 */
   rosterView: 'all' as 'all' | 'player' | 'staff',
@@ -50,6 +53,41 @@ export const appStore = $state({
   packProbe: null as IntegrityResult | null,
   packProbeGroup: '',                          // packProbe 对应的头像包目录（与 currentGroup 一致才算数）
   packProbing: false,                          // 探测在途：期间胶囊保持橙色（未确认即未就绪）
+
+  /** 单人替换卡（PlayerViewer）的预览现场。
+   *  纯视图态集中在这里，组件重挂载时直接读回来；切工作台不销毁、不丢预览。
+   *  roster / face（blob 加载器）不纳入：前者由 rosterVersion 驱动在组件内重取，
+   *  后者必须跟组件生命周期绑定（销毁时回收 blob URL）。 */
+  viewer: {
+    query: '',                                  // 搜索框内容
+    preview: null as PlayerPreview | null,      // 最近一次预览的后端返回
+    previewedUid: '',                           // 当前显示球员的 UID（'' = 还没预览过）
+    imgPathInput: '',                           // 用户选的替换图片路径
+    matches: [] as string[],                    // 搜索命中的 UID 列表
+    matchIdx: 0,                                // matches 里当前停靠的位置
+  },
+
+  /** 名单预览（PlayersTable）的视图态，供两个工作台的 RosterSnapshotTabs 共用。
+   *  PagedResource 实例是组件本地新建的（切工作台时销毁），但其内部 state 在这里持久化；
+   *  组件构造后通过 $effect 从这里恢复 page/search/sort/newgen 等状态。
+   *  rosterVersion 换代时，PagedResource 构造 effect 会自动复位，这些值也随之作废。 */
+  rosterViewState: {
+    page: 0,                              // PagedResource.page（0 起）
+    search: '',                           // PagedResource.search（已生效）
+    searchDraft: '',                      // PagedResource.searchDraft（输入框草稿）
+    sortKey: null as string | null,       // PlayersTable.sortKey
+    sortDesc: false,                      // PlayersTable.sortDesc
+    newgenFilter: 'any' as 'any' | 'yes' | 'no',
+    extCols: true,                        // 拓展列展开态（两个工作台统一：存档台/替换台都默认展开）
+  },
+
+  /** 快照预览（SnapshotPreview）的视图态，两个工作台共用。 */
+  snapshotViewState: {
+    page: 0,
+    search: '',
+    searchDraft: '',
+    newgenFilter: 'any' as 'any' | 'yes' | 'no',
+  },
 
   // ---- 展示态派生 getter（核心业务规则单点维护，各组件只消费） ------------------------------------------------------
   /** 展示用快照：浏览态优先，否则真实激活快照。侧栏/当前任务卡/快照预览等展示类组件统一用它。 */
@@ -245,15 +283,38 @@ export function tip(node: HTMLElement, text?: string | null) {
   };
 }
 
-/** 主动拉一次最新快照（调后端 get_app_state）。 */
+/** 作用域变更钩子：切档/切组/换名单时通知其它 store 作废与作用域绑定的状态。
+ *  用注册表而不是直接 import imageai store —— app 是被依赖方，反向 import 会成环。 */
+const scopeResetHooks = new Set<() => void>();
+
+/** 注册「作用域变更」回调，返回注销函数（目前只有 imageai store 注册一次，进程级不过期）。 */
+export function onScopeReset(hook: () => void): () => void {
+  scopeResetHooks.add(hook);
+  return () => scopeResetHooks.delete(hook);
+}
+
+/** 快照代次：任何一次「更新的一次落地」都会 +1，在途的 get_app_state 据此丢弃。
+ *  典型竞态：启动/替换收尾/自动替换收尾各触发一次 refreshSnapshot，先发的可能后返回。 */
+let snapshotSeq = 0;
+
+/** 主动拉一次最新快照（调后端 get_app_state）。旧响应不覆盖新状态（见 snapshotSeq）。 */
 export async function refreshSnapshot() {
-  await applySnapshot(await api.getAppState());
+  const seq = ++snapshotSeq;
+  const s = await api.getAppState();
+  if (seq !== snapshotSeq) return; // 期间已有更新的一次落地/刷新：本次结果已过期
+  adoptSnapshot(s);
 }
 
 /** 直接用命令返回的快照替换本地状态（省一次 get_app_state 往返）。
  *  【作用域变化要复位派生标记】切档/切组/换名单时后端会清空名单缓存但只回传快照，
  *  缓存作废只能靠这几个量比对出来；不复位，名单预览会继续显示上一个档/组的名单。 */
 export async function applySnapshot(s: AppSnapshot) {
+  snapshotSeq++; // 命令返回值是权威结果：作废所有在途 get_app_state
+  adoptSnapshot(s);
+}
+
+/** 落地一份快照（唯一写入口）。调用方负责先作废在途请求。 */
+function adoptSnapshot(s: AppSnapshot) {
   const prev = appStore.snapshot;
   const scopeChanged =
     !!prev &&
@@ -273,6 +334,28 @@ export async function applySnapshot(s: AppSnapshot) {
     ) {
       appStore.snapshotReadPath = null;
     }
+    // 切档/切组后，单人替换卡的预览现场（previewedUid / matches / preview）已属于旧作用域，
+    // 留着会让胶囊展示旧档的资料、替换命令指向旧档的 config.xml——必须清理。
+    // query / imgPathInput 保留：搜索词和选图路径换档后仍可能有意义。
+    appStore.viewer.preview = null;
+    appStore.viewer.previewedUid = '';
+    appStore.viewer.matches = [];
+    appStore.viewer.matchIdx = 0;
+    // 名单/快照预览的视图态也一并清零：旧档的 page/search/sort 在新档里没有意义，
+    // 让 PagedResource 的 onReset 从自然顺序第 1 页看起（恢复 effect 的 _lastRosterVersion
+    // 门控会阻止旧值覆盖，这里只是双保险）。
+    appStore.rosterViewState.page = 0;
+    appStore.rosterViewState.search = '';
+    appStore.rosterViewState.searchDraft = '';
+    appStore.rosterViewState.sortKey = null;
+    appStore.rosterViewState.sortDesc = false;
+    appStore.rosterViewState.newgenFilter = 'any';
+    appStore.snapshotViewState.page = 0;
+    appStore.snapshotViewState.search = '';
+    appStore.snapshotViewState.searchDraft = '';
+    appStore.snapshotViewState.newgenFilter = 'any';
+    // 通知外部 store 作废与作用域绑定的状态（如 AI 数据源球员：旧 UID 在新档里可能不复存在）
+    for (const hook of scopeResetHooks) hook();
   }
   appStore.snapshot = s;
   // 头像包探活：组变了（或还没有当前组的结论）就静默重探一次，顶栏就绪胶囊只认当前组的结论。
@@ -287,6 +370,7 @@ export async function applySnapshot(s: AppSnapshot) {
 /** 静默探活当前头像包（就绪胶囊用）：不写日志、不发进度，失败按未就绪处理。
  *  只采纳与发起时同组的结论，切组期间的旧结果直接丢弃。 */
 export async function refreshPackProbe() {
+  if (appStore.packProbing) return;
   const group = appStore.snapshot?.currentGroup ?? '';
   if (!group) {
     appStore.packProbe = null;
@@ -308,6 +392,9 @@ export async function refreshPackProbe() {
     }
   } finally {
     appStore.packProbing = false;
+    // 探活期间切了组：旧组的结论已按组名丢弃，但新组不该停在「未探活」——补发一次。
+    // 不补的话胶囊会一直是未确认态，直到下一次 applySnapshot 恰好没在探测。
+    if ((appStore.snapshot?.currentGroup ?? '') !== group) void refreshPackProbe();
   }
 }
 
@@ -319,7 +406,10 @@ export function markRosterFilled(
   source?: { kind: 'rtf' | 'fm' | 'memory'; path: string },
 ) {
   appStore.lastRtfScan = scan;
-  if (source) appStore.rosterSource = source;
+  if (source) {
+    appStore.rosterSource = source;
+    appStore.rosterSourceTab = source.kind; // 来源 Tab 跟随最近一次成功扫描，下次进存档台直接停在这条路线
+  }
   appStore.rosterReady = true;
   appStore.rosterVersion++; // 触发名单预览重载（旧查询结果已过期）
 }
@@ -328,6 +418,18 @@ export function markRosterFilled(
 export function markSnapshotRead(xmlPath: string) {
   appStore.snapshotReadPath = xmlPath;
   appStore.snapshotVersion++; // 同路径重读也生效，触发快照预览重载
+}
+
+/** 写盘成功后的统一刷新出口（批量/单人/AI 保存替换、AI 自动替换共用）。
+ *  【为什么必须是单点】快照预览的重载键是 `xmlPath|snapshotVersion`，名单头像的装载键也含
+ *  snapshotVersion；只 refreshSnapshot 不递增版本，同一个 config.xml 路径下界面会继续展示
+ *  替换前的旧映射——这正是自动替换与单人替换此前的缺口。 */
+export async function refreshAfterMappingWrite() {
+  await refreshSnapshot();
+  const xmlPath = appStore.snapshot?.configXml?.path;
+  // 有快照路径就走 markSnapshotRead（顺带置已读路径）；没有也要抬版本，否则头像不会重取
+  if (xmlPath) markSnapshotRead(xmlPath);
+  else appStore.snapshotVersion++;
 }
 
 /** 跑完的进度条在状态栏保留多久（毫秒）：留出看得见 100% 的时间，到点自动清回「就绪」。 */
@@ -357,8 +459,11 @@ function scheduleBarClear() {
 }
 
 /** 包一层「轻量任务」：命令执行期间状态栏显示其进度（进度值由 task:progress 事件写入 appStore.task），
- *  四个扫描按钮都经它调用。点击先清空 task：后端读完文件才发第一条进度，不清会闪出上一个任务名。 */
+ *  四个扫描按钮都经它调用。点击先清空 task：后端读完文件才发第一条进度，不清会闪出上一个任务名。
+ *  【互斥】同一时刻只允许一个轻量任务：task:progress 没有任务标识，两条任务并发时后到的进度会
+ *  写到别人的任务名下，完成态也会互相清掉。重复触发直接拒绝，由调用方按普通错误处理。 */
 export async function runTask<T>(label: string, fn: () => Promise<T>): Promise<T> {
+  if (appStore.taskRunning) throw new Error(t.dialog.taskBusy);
   cancelBarClear(); // 新任务接管状态栏
   appStore.task = { status: label, value: 0, current: 0, total: 0 };
   appStore.taskRunning = true;
@@ -374,57 +479,100 @@ export async function runTask<T>(label: string, fn: () => Promise<T>): Promise<T
   }
 }
 
-// inited 保证 initListeners 只真正执行一次。
+// inited 保证 initListeners 只真正执行一次；initPromise 让并发调用共享同一次初始化，
+// 且失败后清空，允许下一次重试（旧实现在第一个 await 前就置 inited，一次失败即永久放弃）。
 let inited = false;
+let initPromise: Promise<void> | null = null;
 
-/** 从 Rust 环形缓冲回填当前过滤条件下的日志历史。 */
+/** 日志回填代次：LogDrawer 快速切级别会连发多次查询，只认最后一次的结果。 */
+let logReloadSeq = 0;
+
+/** 从 Rust 环形缓冲回填当前过滤条件下的日志历史。
+ *  【为什么要锚点而不是「查询前记长度」】查询期间 log:batch 仍在追写显示列表，而 appendLogBatch
+ *  在超过 MAX 时会 splice 头部，记下的下标随之漂移、slice 会切错。改用「历史快照的最后一行」当锚点：
+ *  锚点之后的内容必然是查询开始后新到的，既不重复也不丢，且不依赖任何下标。 */
 export async function reloadLogs() {
+  const seq = ++logReloadSeq;
   const page = await api.queryLogs(logStore.level, logStore.only, 0, 10_000);
-  clearDisplay();               // 先清空旧的显示
-  logStore.lines.push(...page.items); // 再填入后端返回的历史日志
+  if (seq !== logReloadSeq) return; // 已被更新的一次回查取代：本次结果作废，当前显示保持不动
+  // 增量来自旧过滤视图，追加前必须按当前条件再过滤，避免切到「仅错误」后混入低级别日志。
+  const newer = filterLines(
+    newerThanHistory(logStore.lines, page.items),
+    logStore.level,
+    logStore.only,
+  );
+  clearDisplay();
+  logStore.lines.push(...page.items, ...newer); // 历史在前、增量在后
+  trimDisplay();
 }
 
 /** 订阅后端事件（App 挂载时调用一次）。onFinished 是替换结束时的回调。 */
-export async function initListeners(onFinished: (r: ReplaceResult) => Promise<void>) {
-  if (inited) return; // 防止重复订阅
-  inited = true;
-  await refreshSnapshot(); // 先拉一次全局快照，界面立即有数据可渲染
-  // 启动阶段的 log:batch 在 WebView 导航开始前就已 emit、前端收不到，故先回填历史再订阅增量（顺序反了会重复行）。
-  await reloadLogs();
-  // 替换进度：后端每进入一个阶段（及阶段内每推进一项）emit 一次，存进 appStore.progress。
-  await listen<ProgressPayload>('replace:progress', (e) => {
-    appStore.progress = e.payload;
-    cancelBarClear(); // 替换推进接管状态栏，别让上次排的清空把替换进度抹掉
-    // 替换一开始推进就清掉轻量任务留下的 100% 收尾态，否则取消后状态栏显示的是旧任务的 100% 而非替换真实百分比
-    if (appStore.task.value > 0) {
-      appStore.task = { status: '', value: 0, current: 0, total: 0 };
+export function initListeners(onFinished: (r: ReplaceResult) => Promise<void>): Promise<void> {
+  if (inited) return Promise.resolve();
+  if (initPromise) return initPromise; // 并发调用共享同一次初始化，不重复订阅
+  initPromise = (async () => {
+    // 逐个订阅：任一失败就把已建立的订阅撤掉再抛，避免「部分订阅」状态下重试导致重复收事件。
+    // 【先订阅再回填/首快照】（§12.2）：旧顺序「先查询后订阅」会丢查询窗口内的替换/任务事件；
+    // 调换后回填期间到达的 log:batch 由 reloadLogs 按锚点合并（newerThanHistory），不重不丢，
+    // 启动订阅开始前 emit 的历史行仍由回填本身覆盖。
+    const unlisteners: UnlistenFn[] = [];
+    try {
+      // 替换进度：后端每进入一个阶段（及阶段内每推进一项）emit 一次，存进 appStore.progress。
+      unlisteners.push(
+        await listen<ProgressPayload>('replace:progress', (e) => {
+          appStore.progress = e.payload;
+          cancelBarClear(); // 替换推进接管状态栏，别让上次排的清空把替换进度抹掉
+          // 替换一开始推进就清掉轻量任务留下的 100% 收尾态，否则取消后状态栏显示的是旧任务的 100% 而非替换真实百分比
+          if (appStore.task.value > 0) {
+            appStore.task = { status: '', value: 0, current: 0, total: 0 };
+          }
+        }),
+      );
+      // 轻量任务进度：与 replace:progress 分开存，两条通道同时存在互不覆盖。
+      unlisteners.push(
+        await listen<TaskProgressPayload>('task:progress', (e) => {
+          appStore.task = e.payload;
+        }),
+      );
+      // 替换完成：记结果、刷新快照（replacing 变 false）、按需打缓存标记、排进度清空、回调弹窗。
+      unlisteners.push(
+        await listen<{
+          result: Exclude<ReplaceResult, ''>;
+          roster: RtfScanResult | null;
+        }>('replace:finished', async (e) => {
+          appStore.lastResult = e.payload.result;
+          // 「缓存已填充」标记只在成功时打：失败/取消保留替换前的摘要与预览，用户不必重扫（详见 markRosterFilled）。
+          // 替换只消费缓存，来源沿用扫描命令记下的那份，不覆盖。
+          if (e.payload.result === 'finished') {
+            markRosterFilled(e.payload.roster);
+          }
+          // 统一写后刷新出口（批量替换）：成功才抬 snapshotVersion（头像要重取）；
+          // 失败 / 取消只需重拉快照，不必让全表头像重读。
+          try {
+            if (e.payload.result === 'finished') await refreshAfterMappingWrite();
+            else await refreshSnapshot();
+          } finally {
+            // 刷新失败也不能吞掉收尾：进度清理和结果回调都必须执行。
+            scheduleBarClear(); // 跑完（成功/失败/取消都一样）把进度条留 20 秒再清回「就绪」
+            await onFinished(e.payload.result);
+          }
+        }),
+      );
+      // 日志批量事件：新日志追写到前端列表。
+      unlisteners.push(
+        await listen<import('../types').LogLine[]>('log:batch', (e) => {
+          appendLogBatch(e.payload);
+        }),
+      );
+    } catch (e) {
+      for (const un of unlisteners) un();
+      throw e;
     }
+    await refreshSnapshot(); // 订阅建立后拉一次全局快照，界面立即有数据可渲染
+    await reloadLogs();
+    inited = true;
+  })().finally(() => {
+    initPromise = null; // 成功后可重复调用（inited 已挡住）；失败后置空才允许重试
   });
-  // 轻量任务进度：与 replace:progress 分开存，两条通道同时存在互不覆盖。
-  await listen<TaskProgressPayload>('task:progress', (e) => {
-    appStore.task = e.payload;
-  });
-  // 替换完成：记结果、刷新快照（replacing 变 false）、按需打缓存标记、排进度清空、回调弹窗。
-  await listen<{
-    result: Exclude<ReplaceResult, ''>;
-    roster: RtfScanResult | null;
-  }>('replace:finished', async (e) => {
-    appStore.lastResult = e.payload.result;
-    // 「缓存已填充」标记只在成功时打：失败/取消保留替换前的摘要与预览，用户不必重扫（详见 markRosterFilled）。
-    // 替换只消费缓存，来源沿用扫描命令记下的那份，不覆盖。
-    if (e.payload.result === 'finished') {
-      markRosterFilled(e.payload.roster);
-    }
-    await refreshSnapshot();
-    if (e.payload.result === 'finished') {
-      const xmlPath = appStore.snapshot?.configXml?.path;
-      if (xmlPath) markSnapshotRead(xmlPath);
-    }
-    scheduleBarClear(); // 跑完（成功/失败/取消都一样）把进度条留 20 秒再清回「就绪」
-    await onFinished(e.payload.result);
-  });
-  // 日志批量事件：新日志追写到前端列表。
-  await listen<import('../types').LogLine[]>('log:batch', (e) => {
-    appendLogBatch(e.payload);
-  });
+  return initPromise;
 }

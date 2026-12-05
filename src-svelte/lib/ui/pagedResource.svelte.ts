@@ -8,9 +8,10 @@
  * 切片（view）、错误兜底。
  *
  * 【每页行数 = 布局自适应，无行数常量】传入 opts.pane（恒渲染的 .table-pane）即开启：
- * 面板装得下几行，每页就是几行。行数 = floor(.table-scroll.clientHeight / --table-row-h) − 1
- * （减一行粘顶表头）：clientHeight 是浏览器布局后的实测值，工具条一排/两排（窄栏 flex 换行）、
- * 横滚条占不占位都已自动扣好，JS 不做固定减法；ResizeObserver 只随高度变化重算——本地切片零成本。
+ * 面板装得下几行，每页就是几行。行数 = floor((.table-scroll.clientHeight − --table-head-h) / --table-row-h)
+ * （clientHeight 是浏览器布局后的实测值，工具条一排/两排、常驻横滚条占位都已自动扣好；表头与行高
+ * 统一为 38px，常驻横滚条槽位由卡片底部留白抵消，行数不随横向溢出与否变化）。
+ * ResizeObserver 只随高度变化重算——本地切片零成本。
  *
  * 【换代】resetKey 变化 → 复位 + 重取全量；令牌防乱序：晚到的旧响应不得覆盖新结果。
  *
@@ -78,6 +79,11 @@ export class PagedResource<T> {
    * 初值 0 = 未测量；实测发生在挂载 effect（同步），早于异步取数返回，用户看不到中间态。
    */
   pageSize = $state(0);
+  /**
+   * 取数是否在途（含流式逐批交付期间）。供「流式期间先别做重活」的消费方判断：
+   * 排序、跨页统计这类 O(n log n)/O(n) 的工作放到载入完成后再跑一次，比每批都跑划算。
+   */
+  loading = $state(false);
 
   readonly #opts: PagedResourceOptions<T>;
   #raw: T[] | null = null; // 全量数据本体（普通数组，不建代理/信号；响应性由 version 表达）
@@ -126,6 +132,17 @@ export class PagedResource<T> {
         mo.disconnect();
       };
     });
+    // 页码越界回写：筛选/换代/窗口缩放后总页数会变少，view 里夹住的是**显示值**，
+    // page 仍是旧值。不回写的话「下一页」会从越界页起步、把用户卡在空页上一格。
+    // 写成 last 后条件不再成立，effect 自然收敛（不会自激）。
+    // 【载入中不夹】流式交付期间 total 还在涨，此刻的「越界」是暂时的；若夹掉，
+    // 组件重挂时恢复的页码（store 里的第 N 页）会在数据到达前被清零，切台回来永远停在第 1 页。
+    $effect(() => {
+      if (this.loading || this.result === null) return;
+      const size = Math.max(1, this.pageSize);
+      const last = Math.max(0, Math.ceil(this.filtered.length / size) - 1);
+      if (this.page > last) this.page = last;
+    });
     // 换代/门控变化：复位并重取全量（门控分支在 #load 里；此处读取 shouldLoad 是为了追踪）
     $effect(() => {
       opts.resetKey();
@@ -139,16 +156,20 @@ export class PagedResource<T> {
 
   /**
    * 面板装得下几行，每页就是几行。直接读 .table-scroll 的实测 clientHeight——
-   * 工具条一排/两排（窄栏 flex 换行）、横滚条占不占位，浏览器布局时都已扣除，
-   * JS 不再维护固定区减法常数（常数曾只覆盖一排工具条，替换台两排时凭空多算一行逼出纵滚条）。
+   * 工具条一排/两排（窄栏 flex 换行）、常驻横滚条占位，浏览器布局时都已扣除，
+   * JS 不再维护固定区减法常数。表头用独立令牌 --table-head-h（现与行高同为 38px）；
+   * 常驻横滚条槽位由卡片底部留白抵消，行数不随横向溢出与否变化。
    */
   #measure(pane: HTMLElement): void {
     const scroller = pane.querySelector<HTMLElement>('.table-scroll');
     if (!scroller) return; // 空态：滚动盒条件渲染，挂载后由 childList 通告补测
-    const n = Number.parseFloat(getComputedStyle(pane).getPropertyValue('--table-row-h'));
-    const row = Number.isFinite(n) && n > 0 ? n : 40; // 行高 = 表头高（同一令牌）
-    // 滚动盒内容高 / 行高，再减一行粘顶表头；夹 1 行下限（极小窗下纵滚条不可避免）
-    this.pageSize = Math.max(1, Math.floor(scroller.clientHeight / row) - 1);
+    const cs = getComputedStyle(pane);
+    const n = Number.parseFloat(cs.getPropertyValue('--table-row-h'));
+    const row = Number.isFinite(n) && n > 0 ? n : 38; // 表体行高
+    const h = Number.parseFloat(cs.getPropertyValue('--table-head-h'));
+    const head = Number.isFinite(h) && h > 0 ? h : row; // 表头高（缺省退回行高）
+    // 可用高减掉粘顶表头，再按行高切片；夹 1 行下限（极小窗下纵滚条不可避免）
+    this.pageSize = Math.max(1, Math.floor((scroller.clientHeight - head) / row));
   }
 
   /** 筛选/排序后的**全量**结果（未分页）；供「跨页全选」这类需要拿到全部筛选行的操作使用。 */
@@ -246,6 +267,11 @@ export class PagedResource<T> {
   async #load(): Promise<void> {
     if (this.#opts.shouldLoad?.() === false) return; // 门控：未就绪时不取数（快照侧引导空态）
     const mine = ++this.#token;
+    // 只由「本次仍有效」的取数落下 loading，过期的旧流不得把新一次的头收掉
+    const stop = () => {
+      if (mine === this.#token) this.loading = false;
+    };
+    this.loading = true;
     const stream = this.#opts.fetchStream;
     if (stream) {
       // 流式：先置空全量，此后每批到达即追加——首屏随首批就绪，不必等整份读完
@@ -273,20 +299,27 @@ export class PagedResource<T> {
         );
       } catch (e) {
         this.#fail(e, mine);
+      } finally {
+        stop();
       }
       return;
     }
     const fetch = this.#opts.fetch;
-    if (!fetch) return; // 构造期已保证二者其一，这里只为类型收窄
+    if (!fetch) {
+      stop();
+      return; // 构造期已保证二者其一，这里只为类型收窄
+    }
     let got: T[];
     try {
       got = await fetch();
     } catch (e) {
       this.#fail(e, mine);
+      stop();
       return;
     }
     if (mine !== this.#token) return; // 期间又换代：整份作废
     this.#settle(got, false);
+    stop();
   }
 }
 

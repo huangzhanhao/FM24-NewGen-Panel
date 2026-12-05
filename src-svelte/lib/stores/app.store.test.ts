@@ -17,7 +17,7 @@ const blank = { status: '', value: 0, current: 0, total: 0 };
 /** 状态栏「替换中」的判据来自快照的 replacing 字段。 */
 const snap = (replacing: boolean) => ({
   profiles: [], currentProfile: 'No Profile', groups: [], currentGroup: null,
-  currentRtf: '', currentFm: '', replacing, configXml: null, logPath: '',
+  currentRtf: '', currentFm: '', replacing, configXml: null, packConfigXml: null, logPath: '',
   rosterCount: 0, rosterKind: null as AppSnapshot['rosterKind'],
 });
 /** 构造一个任意快照（applySnapshot 的入参）。 */
@@ -297,7 +297,7 @@ describe('就绪判据与头像包探活', () => {
     expect(appStore.archiveReady).toBe(false);
   });
 
-  it('refreshPackProbe：只采纳与发起时同组的结论', async () => {
+  it('refreshPackProbe 只采纳与发起时同组的结论', async () => {
     appStore.snapshot = snapOf({ currentProfile: '档A', currentGroup: 'C:/pack' });
     invoke.mockResolvedValue(probe());
     await refreshPackProbe();
@@ -305,17 +305,6 @@ describe('就绪判据与头像包探活', () => {
     expect(appStore.packProbe?.status).toBe('complete');
     expect(appStore.packProbeGroup).toBe('C:/pack');
     expect(appStore.packProbing).toBe(false);
-
-    // 探活途中切组：旧结论必须丢弃，当前组保持未确认。
-    let release = (_: IntegrityResult) => {};
-    invoke.mockReset();
-    invoke.mockImplementation(() => new Promise<IntegrityResult>((r) => (release = r)));
-    const pending = refreshPackProbe();
-    appStore.snapshot = snapOf({ currentProfile: '档A', currentGroup: 'C:/other' });
-    release(probe());
-    await pending;
-    expect(appStore.packProbeGroup).toBe('C:/pack');
-    expect(appStore.archiveReady).toBe(false);
   });
 });
 

@@ -334,4 +334,25 @@ describe('createPagedResource（本地分页骨架）', () => {
     expect(res.view.total).toBe(2);
     expect(res.view.items.map((r) => r.uid)).toEqual(['a', 'b']);
   });
+
+  it('页码越界：view 夹取显示页，page 字段本身由 effect 回写', async () => {
+    // 分工说明：view 里的 Math.min(page, last) 是**显示层**夹取（本用例覆盖）；
+    // 把 page 字段真正改回 last 的逻辑在构造函数的 $effect 里——node 测试环境没有组件上下文，
+    // $effect 回调不会执行（实测），故那半条留在实机走查（见 09 D-43）。
+    const { res } = setup(
+      {},
+      vi.fn(async () => rowsOf(...Array.from({ length: 20 }, (_, i) => `u${i + 1}`))),
+    );
+    res.pageSize = 8;
+    await res.reset();
+    expect(res.totalPages).toBe(3);
+
+    res.page = 2; // 第 3 页只剩 4 条
+    expect(res.view.items.map((r) => r.uid)).toEqual(['u17', 'u18', 'u19', 'u20']);
+
+    res.pageSize = 100; // 窗口放大：20 条只剩 1 页，page=2 已越界
+    expect(res.totalPages).toBe(1);
+    expect(res.view.items).toHaveLength(20); // 显示层夹到第 0 页，不是空页
+    expect(res.page).toBe(2); // 字段仍是旧值：回写由 effect 负责，不在纯逻辑层
+  });
 });

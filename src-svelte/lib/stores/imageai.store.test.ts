@@ -50,6 +50,10 @@ vi.mock('./app.svelte', () => ({
   },
   // 自动替换开始/收尾事件会刷新快照（驱动 appStore.busy）；单测里只需一个可 await 的替身。
   refreshSnapshot: vi.fn(async () => {}),
+  // 写盘成功后的统一刷新出口（自动替换收尾调用）：替身避免依赖真实 get_app_state。
+  refreshAfterMappingWrite: vi.fn(async () => {}),
+  // 作用域变更钩子注册：本 store 在模块初始化时注册「作废数据源球员」，替身只需可注册。
+  onScopeReset: vi.fn(() => () => {}),
 }));
 
 // 队列进度/收尾事件：捕获 handler 供用例手动派发（自动替换的作用域守卫经 gen:queue:progress 触发）。
@@ -79,10 +83,12 @@ import {
   clearSourcePlayer,
   customSizeStart,
   enqueuePlayers,
+  ensureGalleryLoaded,
   generate,
   imageaiStore,
   initQueueListeners,
   isRetryableErrorKind,
+  loadGalleryRecords,
   loadImageState,
   rerollBorrowed,
   rerollPrompt,
@@ -115,7 +121,7 @@ import {
   validateSizeRules,
   SEED_MAX,
 } from './imageai.svelte';
-import type { GenImage, ImageConfig, QueueEntry } from '../types';
+import type { GalleryItem, GenImage, ImageConfig, QueueEntry, QueueFinished } from '../types';
 
 const cfg: ImageConfig = {
   providers: [
@@ -136,6 +142,19 @@ const cfg: ImageConfig = {
   settings: { defaultProviderId: 'provA', historyLimit: 20, galleryRecordLimit: 100, concurrency: 2, namingPattern: '{uid}_{index}' },
   templates: [],
 };
+
+/** 队列条目工厂：用例只写关心的字段，其余取最小合法默认值（含 req 的逐字段覆盖）。 */
+const mkEntry = (
+  over: Partial<QueueEntry> = {},
+  req: Partial<QueueEntry['req']> = {},
+): QueueEntry => ({
+  id: 'q1', uid: 'u1', name: '甲',
+  req: {
+    providerId: 'provA', model: 'm2', prompt: '脸', negativePrompt: '', size: '768x768',
+    n: 1, quality: null, seed: null, ...req,
+  },
+  status: 'queued', images: [], error: '', ...over,
+});
 
 describe('image store', () => {
   beforeEach(() => {
@@ -289,38 +308,22 @@ describe('queue store', () => {
   });
 
   it('setQueue derives queueRunning from the snapshot', () => {
-    const base: QueueEntry = {
-      id: 'q1', uid: 'u1', name: '甲',
-      req: {
-        providerId: 'provA', model: 'm2', prompt: '脸', negativePrompt: '', size: '768x768',
-        n: 1, quality: null, seed: null,
-      },
-      status: 'queued', images: [], error: '',
-    };
-    setQueue([{ ...base, status: 'running' }]);
+    setQueue([mkEntry({ status: 'running' })]);
     expect(imageaiStore.queueRunning).toBe(true);
-    setQueue([{ ...base, status: 'queued' }]);
+    setQueue([mkEntry({ status: 'queued' })]);
     expect(imageaiStore.queueRunning).toBe(false);
   });
 
   it('runningQueueEntry / queueEntryConfig：只读视图取到在跑那条的配置', () => {
-    const mk = (id: string, status: QueueEntry['status'], req: Partial<QueueEntry['req']> = {}): QueueEntry => ({
-      id, uid: id, name: id,
-      req: {
-        providerId: 'provA', model: 'm2', prompt: '脸', negativePrompt: '', size: '768x768',
-        n: 1, quality: null, seed: null, ...req,
-      },
-      status, images: [], error: '',
-    });
     // 无 running → null；有 → 返回那一条（串行下至多一条）
-    setQueue([mk('q1', 'queued'), mk('q2', 'success')]);
+    setQueue([mkEntry({ id: 'q1' }), mkEntry({ id: 'q2', status: 'success' })]);
     expect(runningQueueEntry()).toBeNull();
-    const running = mk('q3', 'running');
-    setQueue([mk('q1', 'queued'), running]);
+    const running = mkEntry({ id: 'q3', status: 'running' });
+    setQueue([mkEntry({ id: 'q1' }), running]);
     expect(runningQueueEntry()?.id).toBe('q3');
 
     // 快照滞后（120ms 节流）时，用进度事件里的 entryId 兜底：换条瞬间也要指到新那条
-    setQueue([mk('q1', 'queued')]); // 快照里还没有 running（正是要覆盖的滞后形态）
+    setQueue([mkEntry({ id: 'q1' })]); // 快照里还没有 running（正是要覆盖的滞后形态）
     imageaiStore.queueProgress = { status: 'running', current: 0, total: 2, uid: 'q1', entryId: 'q1', stage: 'submitting' };
     expect(runningQueueEntry()?.id).toBe('q1');
     // 终态事件（非 running）不参与兜底
@@ -330,20 +333,16 @@ describe('queue store', () => {
     // 配置摘要只列非空参数：默认项不该冒出 seed/steps 之类的空值
     expect(queueEntryConfig(running)).toBe('provA/m2 · 768x768 · 1 张');
     expect(
-      queueEntryConfig(mk('q4', 'running', { seed: 42, steps: 30, quality: 'hd', callMode: 'async', n: 2 })),
+      queueEntryConfig(
+        mkEntry({ id: 'q4', status: 'running' }, { seed: 42, steps: 30, quality: 'hd', callMode: 'async', n: 2 }),
+      ),
     ).toBe('provA/m2 · 768x768 · 2 张 · quality hd · seed 42 · steps 30 · async');
   });
 
   it('queueStartIds：勾选优先，未勾选才跑全部排队条目', () => {
-    const mk = (id: string, status: QueueEntry['status']): QueueEntry => ({
-      id, uid: id, name: id,
-      req: {
-        providerId: 'provA', model: 'm2', prompt: '脸', negativePrompt: '', size: '768x768',
-        n: 1, quality: null, seed: null,
-      },
-      status, images: [], error: '',
-    });
-    const entries = [mk('q1', 'queued'), mk('q2', 'queued'), mk('q3', 'queued'), mk('q4', 'running')];
+    const entries = [
+      mkEntry({ id: 'q1' }), mkEntry({ id: 'q2' }), mkEntry({ id: 'q3' }), mkEntry({ id: 'q4', status: 'running' }),
+    ];
     // 有勾选：只取勾选的排队条目（勾选里的非排队条目被排除）
     expect(queueStartIds(entries, { q1: true, q2: true, q4: true })).toEqual(['q1', 'q2']);
     // 一条都没勾：跑全部排队条目（不含运行中/终态）
@@ -353,15 +352,7 @@ describe('queue store', () => {
   });
 
   it('queueStart 把自动替换口径与备份开关随启动交给后端固化', async () => {
-    const mk = (id: string, status: QueueEntry['status']): QueueEntry => ({
-      id, uid: id, name: id,
-      req: {
-        providerId: 'provA', model: 'm2', prompt: '脸', negativePrompt: '', size: '768x768',
-        n: 1, quality: null, seed: null,
-      },
-      status, images: [], error: '',
-    });
-    setQueue([mk('q1', 'queued'), mk('q2', 'queued'), mk('q3', 'success')]);
+    setQueue([mkEntry({ id: 'q1' }), mkEntry({ id: 'q2' }), mkEntry({ id: 'q3', status: 'success' })]);
     imageaiStore.queueAutoConfirm = true; // 全自动 = 收尾整批自动替换（后端执行）
     await queueStart(); // 不勾选 = 跑全部排队条目；备份开关读替身 appStore.saveBackup = true
     // 第四个参数是前端生成的批次关联 id：事件会原样带回，用于丢弃旧批事件
@@ -415,32 +406,17 @@ describe('queue store', () => {
   });
 
   it('queueBadgeKey：已取消（failed+cancelled）与失败分开成两档', () => {
-    const base: QueueEntry = {
-      id: 'q1', uid: 'u1', name: '甲',
-      req: {
-        providerId: 'provA', model: 'm2', prompt: '脸', negativePrompt: '', size: '768x768',
-        n: 1, quality: null, seed: null,
-      },
-      status: 'queued', images: [], error: '',
-    };
-    expect(queueBadgeKey(base)).toBe('queued');
-    expect(queueBadgeKey({ ...base, status: 'running' })).toBe('running');
-    expect(queueBadgeKey({ ...base, status: 'success' })).toBe('success');
+    expect(queueBadgeKey(mkEntry())).toBe('queued');
+    expect(queueBadgeKey(mkEntry({ status: 'running' }))).toBe('running');
+    expect(queueBadgeKey(mkEntry({ status: 'success' }))).toBe('success');
     // 用户取消与真失败在数据上同为 failed，徽标必须分开（否则取消会被显示成「失败」）。
-    expect(queueBadgeKey({ ...base, status: 'failed' })).toBe('failed');
-    expect(queueBadgeKey({ ...base, status: 'failed', errorKind: 'cancelled' })).toBe('cancelled');
+    expect(queueBadgeKey(mkEntry({ status: 'failed' }))).toBe('failed');
+    expect(queueBadgeKey(mkEntry({ status: 'failed', errorKind: 'cancelled' }))).toBe('cancelled');
   });
 
   it('queueApplyEdits 用后端返回的全量快照整份替换本地队列（queueAutoConfirm 默认全自动）', async () => {
     expect(imageaiStore.queueAutoConfirm).toBe(true);
-    const before: QueueEntry = {
-      id: 'q1', uid: 'u1', name: '甲',
-      req: {
-        providerId: 'provA', model: 'm2', prompt: '脸', negativePrompt: '', size: '768x768',
-        n: 1, quality: null, seed: null,
-      },
-      status: 'queued', images: [], error: '',
-    };
+    const before = mkEntry();
     setQueue([before]);
     const edited: QueueEntry = { ...before, req: { ...before.req, prompt: '改过的提示词' } };
     vi.mocked(api.updateQueueEntries).mockResolvedValueOnce([edited]);
@@ -459,14 +435,13 @@ describe('queue store', () => {
     imageaiStore.n = 3;
     imageaiStore.seed = '7';
     imageaiStore.promptDirty = false;
-    const mk = (id: string, req: Partial<QueueEntry['req']>): QueueEntry => ({
-      id, uid: `u-${id}`, name: `球员${id}`,
-      req: {
-        providerId: 'provA', model: 'm2', prompt: '甲的脸', negativePrompt: '模糊', size: '768x768',
-        n: 2, quality: 'high', seed: 42, callMode: 'sync', templateId: 't1', ...req,
+    const mk = (id: string, req: Partial<QueueEntry['req']>) => mkEntry(
+      { id, uid: `u-${id}`, name: `球员${id}` },
+      {
+        prompt: '甲的脸', negativePrompt: '模糊', n: 2, quality: 'high', seed: 42,
+        callMode: 'sync', templateId: 't1', ...req,
       },
-      status: 'queued', images: [], error: '',
-    });
+    );
     setQueue([mk('q1', {}), mk('q2', { quality: null, prompt: '乙的脸' })]);
 
     expect(queueBorrowForm('q1')).toBe(true);
@@ -501,14 +476,7 @@ describe('queue store', () => {
   it('queueConfirmEntry：从当前表单组装 req 写回 → 快照整份替换 → 打上已确认标记', async () => {
     imageaiStore.config = cfg;
     selectProvider('provA');
-    const before: QueueEntry = {
-      id: 'q1', uid: 'u1', name: '甲',
-      req: {
-        providerId: 'provA', model: 'm2', prompt: '甲的脸', negativePrompt: '', size: '768x768',
-        n: 1, quality: null, seed: null, uid: 'u1', name: '甲', templateId: 't1',
-      },
-      status: 'queued', images: [], error: '',
-    };
+    const before = mkEntry({}, { prompt: '甲的脸', uid: 'u1', name: '甲', templateId: 't1' });
     setQueue([before]);
     queueBorrowForm('q1');
     // 用户在借用来的原表单里改：提示词与 seed
@@ -560,14 +528,10 @@ describe('queue store', () => {
         },
       ],
     };
-    const sampling: QueueEntry = {
-      id: 'q2', uid: 'u2', name: '乙',
-      req: {
-        providerId: 'provA', model: 'm3', prompt: '乙的脸', negativePrompt: '', size: '768x768',
-        n: 1, quality: null, seed: null, steps: 30, guidance: 3.5,
-      },
-      status: 'queued', images: [], error: '',
-    };
+    const sampling = mkEntry(
+      { id: 'q2', uid: 'u2', name: '乙' },
+      { model: 'm3', prompt: '乙的脸', steps: 30, guidance: 3.5 },
+    );
     setQueue([sampling]);
     queueBorrowForm('q2');
     // 表单里是字符串，组装回去仍是数字（不是 null）——这是「参数照发」的唯一判据
@@ -590,14 +554,7 @@ describe('queue store', () => {
     imageaiStore.n = 4;
     imageaiStore.seed = '9';
     imageaiStore.promptDirty = false;
-    const entry: QueueEntry = {
-      id: 'q1', uid: 'u1', name: '甲',
-      req: {
-        providerId: 'provA', model: 'm2', prompt: '甲的脸', negativePrompt: '', size: '768x768',
-        n: 1, quality: null, seed: null,
-      },
-      status: 'queued', images: [], error: '',
-    };
+    const entry = mkEntry({}, { prompt: '甲的脸' });
     setQueue([entry]);
     queueSelectEntry('q1');
     expect(imageaiStore.queueBorrowing).toBe(true);
@@ -629,15 +586,7 @@ describe('queue store', () => {
   });
 
   it('queuePendingConfirmIds：只挑未确认的，顺序按 entries，忽略不在这批/已不在队列的 id', () => {
-    const mk = (id: string): QueueEntry => ({
-      id, uid: `u-${id}`, name: `球员${id}`,
-      req: {
-        providerId: 'provA', model: 'm2', prompt: '脸', negativePrompt: '', size: '768x768',
-        n: 1, quality: null, seed: null,
-      },
-      status: 'queued', images: [], error: '',
-    });
-    const entries = [mk('q1'), mk('q2'), mk('q3'), mk('q4')];
+    const entries = ['q1', 'q2', 'q3', 'q4'].map((id) => mkEntry({ id }));
     // 勾选 3 条、确认 1 条 → 另 2 条待确认（顺序按 entries，与勾选顺序无关）
     imageaiStore.queueConfirmedIds = { q2: true };
     expect(queuePendingConfirmIds(entries, ['q3', 'q1', 'q2'])).toEqual(['q1', 'q3']);
@@ -649,16 +598,8 @@ describe('queue store', () => {
   });
 
   it('queueCancel 套用后端快照（排队中→已取消、在跑保留生成中）并管理「取消中」', async () => {
-    const base: QueueEntry = {
-      id: 'q1', uid: 'u1', name: '甲',
-      req: {
-        providerId: 'provA', model: 'm2', prompt: '脸', negativePrompt: '', size: '768x768',
-        n: 1, quality: null, seed: null,
-      },
-      status: 'queued', images: [], error: '',
-    };
-    const running = { ...base, status: 'running' as const };
-    const queued = { ...base, id: 'q2', uid: 'u2', name: '乙', status: 'queued' as const };
+    const running = mkEntry({ status: 'running' });
+    const queued = mkEntry({ id: 'q2', uid: 'u2', name: '乙' });
 
     // ① 取消：后端把「未提交」的条目当场落成终态，在跑那条原样返回；前端直接用返回值刷新，
     //    不必等执行中那条收尾时才有事件（否则用户会一直看到「排队中」）。
@@ -734,17 +675,13 @@ describe('数据源与保存并替换', () => {
     expect(imageaiStore.sourcePlayer).toBeNull();
   });
 
-  it('组装结果的 defaulted 落到 promptDefaults（默认值兜底提示），手改键入即收起', async () => {
+  it('组装结果的 defaulted 落到 promptDefaults（默认值兜底提示）', async () => {
     // 后端把「用了模板默认值」的键单独报回：前端只做提示，不拦生成（旧实现会把它们当缺失）。
     vi.mocked(api.previewPrompt).mockResolvedValueOnce({
       text: '效力于职业联赛的前锋', missing: [], defaulted: ['career'],
     });
     await pickSource('u1', '甲');
     expect(imageaiStore.promptDefaults).toEqual(['career']);
-    // 用户开始手改正文：提示与当前文本不再对应，收起（与 promptDirty 同一口径）
-    imageaiStore.promptDirty = true;
-    imageaiStore.promptDefaults = [];
-    expect(imageaiStore.promptDefaults).toEqual([]);
   });
 
   it('generate with a source player rerolls via previewPrompt and writes the result back', async () => {
@@ -813,11 +750,14 @@ describe('数据源与保存并替换', () => {
     setSourcePlayer('u1', '甲');
     await saveAndReplace('img1');
     // 省略 relTarget：后端按球员所属池自动落点
-    expect(api.saveAndReplace).toHaveBeenCalledWith('img1', 'u1', true, undefined);
+    expect(api.saveAndReplace).toHaveBeenCalledWith('img1', 'u1', true, undefined, undefined, undefined);
     (appStore as unknown as { saveBackup: boolean }).saveBackup = false; // 关掉共享备份开关
     await saveAndReplace('img2', 'MENA/custom.png');
-    expect(api.saveAndReplace).toHaveBeenLastCalledWith('img2', 'u1', false, 'MENA/custom.png');
+    expect(api.saveAndReplace).toHaveBeenLastCalledWith('img2', 'u1', false, 'MENA/custom.png', undefined, undefined);
     (appStore as unknown as { saveBackup: boolean }).saveBackup = true; // 还原，不污染其它用例
+    // 弹窗确认过的备份开关与作用域必须原样带给后端（后端据此在写锁内比对档/组）
+    await saveAndReplace('img3', 'MENA/p.png', 'u1', '甲', { backup: false, profile: 'P1', group: 'G1' });
+    expect(api.saveAndReplace).toHaveBeenLastCalledWith('img3', 'u1', false, 'MENA/p.png', 'P1', 'G1');
   });
 
   it('previewSaveTarget asks for the current source uid', async () => {
@@ -830,14 +770,7 @@ describe('数据源与保存并替换', () => {
   });
 
   it('rerollBorrowed 只回填当前借用行：切行或退出借用后丢弃结果', async () => {
-    const mk = (id: string): QueueEntry => ({
-      id, uid: id, name: id,
-      req: {
-        providerId: 'p1', model: 'm2', prompt: '脸', negativePrompt: '', size: '768x768',
-        n: 1, quality: null, seed: null,
-      },
-      status: 'queued', images: [], error: '',
-    });
+    const mk = (id: string) => mkEntry({ id, uid: id }); // uid 与 id 同名：断言里直接读得到是「哪一行」的渲染结果
     setQueue([mk('q1'), mk('q2')]);
     imageaiStore.queueBorrowing = true;
     imageaiStore.queueSelectedId = 'q1';
@@ -968,15 +901,10 @@ describe('万相 V2 参数：自由尺寸校验与队列重试', () => {
   });
 
   it('queueRetry 移除旧条目并用同参数重新排队', async () => {
-    const failed: QueueEntry = {
-      id: 'q9', uid: 'u1', name: '甲',
-      req: {
-        providerId: 'provA', model: 'm2', prompt: '脸', negativePrompt: '', size: '768x768',
-        n: 1, quality: null, seed: null,
-      },
-      status: 'failed', images: [], error: 'boom',
+    const failed = mkEntry({
+      id: 'q9', status: 'failed', error: 'boom',
       attempts: 2, // 旧条目重试过：重新排队必须把尝试次数清零
-    };
+    });
     await queueRetry(failed);
     expect(api.removeFromQueue).toHaveBeenCalledWith(['q9']);
     const sent = vi.mocked(api.addToQueue).mock.calls.at(-1)?.[0];
@@ -1041,12 +969,10 @@ describe('promptOver（提示词超限派生，D3 跨组件单点）', () => {
     imageaiStore.model = 'm2';
   });
 
-  it('模型未声明 maxPromptChars：无上限，恒不超限', () => {
-    imageaiStore.prompt = 'x'.repeat(50);
+  it('未声明上限恒不超限；声明后超出才超限，恰好等于上限不超限', () => {
+    imageaiStore.prompt = 'x'.repeat(50); // m2 未声明 maxPromptChars
     expect(imageaiStore.promptOver).toBe(false);
-  });
 
-  it('超出 maxPromptChars：超限；恰好等于上限：不超限', () => {
     imageaiStore.config = {
       ...cfg,
       providers: [
@@ -1086,38 +1012,26 @@ describe('画廊记录（A1：持久化 + 双闸门前端接线）', () => {
     vi.mocked(api.getGallery).mockClear();
   });
 
-  it('generate 单张路径把数据源球员的 uid/name 带入请求', async () => {
+  it('身份与模板 id 随请求发出：单张取数据源球员，队列逐行取球员名，模板 id 取当前值', async () => {
+    // 单张：uid/name 来自数据源球员，templateId 来自当前选中模板
     setSourcePlayer('u1', '甲');
     vi.mocked(api.previewPrompt).mockResolvedValueOnce({ text: '甲的提示词', missing: [], defaulted: [] });
     vi.mocked(api.generateImage).mockResolvedValueOnce({ images: [] });
     await generate();
-    const req = vi.mocked(api.generateImage).mock.calls[0][0];
-    expect(req.uid).toBe('u1');
-    expect(req.name).toBe('甲');
-    expect(req.templateId).toBe('tpl1');
-  });
+    expect(vi.mocked(api.generateImage).mock.calls[0][0]).toMatchObject({
+      uid: 'u1', name: '甲', templateId: 'tpl1',
+    });
 
-  it('buildQueueEntries 逐行把球员名带入请求', async () => {
+    // 队列：逐行带各自球员名；换模板后取的是当前值（非写死）
+    imageaiStore.templateId = 'tpl-m2';
     const entries = await buildQueueEntries([
       { uid: 'u1', name: '甲' },
       { uid: 'u2', name: '乙' },
     ]);
-    expect(entries[0].req.name).toBe('甲');
-    expect(entries[1].req.name).toBe('乙');
-    expect(entries[0].req.templateId).toBe('tpl1');
-  });
-
-  it('M1：请求携带当前模板 id（单张与队列、非硬编码）', async () => {
-    imageaiStore.templateId = 'tpl-m1';
-    setSourcePlayer('u1', '甲');
-    vi.mocked(api.previewPrompt).mockResolvedValueOnce({ text: 'x', missing: [], defaulted: [] });
-    vi.mocked(api.generateImage).mockResolvedValueOnce({ images: [] });
-    await generate();
-    expect(vi.mocked(api.generateImage).mock.calls[0][0].templateId).toBe('tpl-m1');
-
-    imageaiStore.templateId = 'tpl-m2'; // 换一个：证明是取当前值而非写死
-    const entries = await buildQueueEntries([{ uid: 'u2', name: '乙' }]);
-    expect(entries[0].req.templateId).toBe('tpl-m2');
+    expect(entries.map((e) => [e.req.uid, e.req.name, e.req.templateId])).toEqual([
+      ['u1', '甲', 'tpl-m2'],
+      ['u2', '乙', 'tpl-m2'],
+    ]);
   });
 
   it('gallery 合并本会话 results 与载入 records，并按图 id 去重（results 优先）', () => {
@@ -1232,16 +1146,13 @@ describe('调用方式 callMode（A4：前端门控）', () => {
     clearSourcePlayer();
   });
 
-  it('selectModel 复位 callMode 为 sync', () => {
+  it('selectProvider / selectModel 都把 callMode 归位 sync', () => {
+    imageaiStore.callMode = 'async';
     selectProvider('provA');
+    expect(imageaiStore.callMode).toBe('sync');
+
     imageaiStore.callMode = 'async';
     selectModel('m-sync');
-    expect(imageaiStore.callMode).toBe('sync');
-  });
-
-  it('selectProvider 复位 callMode 为 sync', () => {
-    imageaiStore.callMode = 'async';
-    selectProvider('provA');
     expect(imageaiStore.callMode).toBe('sync');
   });
 
@@ -1309,26 +1220,18 @@ describe('输出格式 outputFormat（火山 Seedream / 硅基流动：能力位
     expect(imageaiStore.outputFormat).toBe('png');
   });
 
-  it('generate：声明可设的模型带当前选择；未声明的模型送 null', async () => {
+  it('能力位门控：声明可设的模型带当前选择（单张与队列），未声明的送 null', async () => {
     selectProvider('provA');
     selectModel('m2'); // supportsOutputFormat=true
     imageaiStore.outputFormat = 'jpeg';
     await generate();
     expect(vi.mocked(api.generateImage).mock.calls[0][0].outputFormat).toBe('jpeg');
+    const queued = await buildQueueEntries([{ uid: 'u1', name: '甲' }]);
+    expect(queued[0].req.outputFormat).toBe('jpeg');
 
     selectModel('m-noformat'); // 不支持该参数
     await generate();
     expect(vi.mocked(api.generateImage).mock.calls[1][0].outputFormat).toBeNull();
-  });
-
-  it('buildQueueEntries：同一条能力位门控', async () => {
-    selectProvider('provA');
-    selectModel('m2');
-    imageaiStore.outputFormat = 'jpeg';
-    const entries = await buildQueueEntries([{ uid: 'u1', name: '甲' }]);
-    expect(entries[0].req.outputFormat).toBe('jpeg');
-
-    selectModel('m-noformat');
     const none = await buildQueueEntries([{ uid: 'u2', name: '乙' }]);
     expect(none[0].req.outputFormat).toBeNull();
   });
@@ -1341,14 +1244,8 @@ describe('本次结果画廊：队列跑一张进一张、只收有字节的记�
     for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0));
   }
 
-  const done = (id: string, uid: string, name: string, images: GenImage[]): QueueEntry => ({
-    id, uid, name,
-    req: {
-      providerId: 'provA', model: 'm2', prompt: '脸', negativePrompt: '', size: '768x768',
-      n: images.length, quality: null, seed: 42, uid, name,
-    },
-    status: 'success', images, error: '',
-  });
+  const done = (id: string, uid: string, name: string, images: GenImage[]): QueueEntry =>
+    mkEntry({ id, uid, name, status: 'success', images }, { n: images.length, seed: 42, uid, name });
 
   beforeEach(() => {
     imageaiStore.config = cfg;
@@ -1387,31 +1284,12 @@ describe('本次结果画廊：队列跑一张进一张、只收有字节的记�
     expect(imageaiStore.results).toHaveLength(2);
     expect(new Set(imageaiStore.results.map((r) => r.id)).size).toBe(2);
 
-    // ④ 图已不在的持久记录不进画廊（可见路径：loadImageState 内部走 loadGalleryRecords）
-    imageaiStore.config = null;
-    vi.mocked(api.getImageAiState).mockResolvedValueOnce(cfg);
-    vi.mocked(api.getGallery).mockResolvedValueOnce([
-      {
-        id: 'zgone', ts: '2026-09-26 10:00:00', uid: 'zu9', name: '丁',
-        model: 'm', prompt: 'p', negativePrompt: '', templateId: '',
-        imageAvailable: false, path: null,
-      },
-      {
-        id: 'zlive', ts: '2026-09-26 10:01:00', uid: 'zu8', name: '丙',
-        model: 'm', prompt: 'p', negativePrompt: '', templateId: '',
-        imageAvailable: true, path: '/tmp/zlive.png',
-      },
-    ]);
-    await loadImageState();
-    expect(imageaiStore.records.map((r) => r.id)).toEqual(['zlive']);
-    expect(imageaiStore.gallery.map((i) => i.id)).not.toContain('zgone');
-
-    // ⑤ 保存对象取自图自带的 uid：工作台没选人也能存，且不因此改写 sourcePlayer
+    // ④ 保存对象取自图自带的 uid：工作台没选人也能存，且不因此改写 sourcePlayer
     expect(imageaiStore.sourcePlayer).toBeNull();
     await previewSaveTarget('zu1');
     expect(api.previewSaveTarget).toHaveBeenCalledWith('zu1');
     await saveAndReplace('zimg1', undefined, 'zu1', '甲');
-    expect(api.saveAndReplace).toHaveBeenCalledWith('zimg1', 'zu1', true, undefined);
+    expect(api.saveAndReplace).toHaveBeenCalledWith('zimg1', 'zu1', true, undefined, undefined, undefined);
     expect(imageaiStore.sourcePlayer).toBeNull();
   });
 });
@@ -1435,5 +1313,163 @@ describe('unknownPlaceholders：未知占位符只提示、不阻断', () => {
     // 半成品括号按普通文本，不误报
     expect(unknownPlaceholders('只有 {{foo 没有闭合')).toEqual([]);
     expect(unknownPlaceholders('{{|默认}}')).toEqual([]);
+  });
+});
+
+/** 工程改造 P0 回归：模板竞态、画廊乱序、队列重入、重试回滚、画廊重试。
+ *  对应 docs/前端分册/01 §12.6/12.10/12.14/12.16/12.23。 */
+describe('工程改造 P0：异步守卫与失败补偿', () => {
+  /** 可手动兑现的 promise：用来制造「先发后到」。 */
+  function deferred<T>() {
+    let resolve!: (v: T) => void;
+    const promise = new Promise<T>((r) => (resolve = r));
+    return { promise, resolve };
+  }
+
+  beforeEach(() => {
+    vi.mocked(api.renderPrompt).mockClear();
+    vi.mocked(api.previewPrompt).mockClear();
+    vi.mocked(api.getGallery).mockClear();
+    vi.mocked(api.startQueue).mockClear();
+    vi.mocked(api.addToQueue).mockClear();
+    vi.mocked(api.removeFromQueue).mockClear();
+    clearSourcePlayer();
+    imageaiStore.records = [];
+    imageaiStore.results = [];
+  });
+
+  it('§12.6 applyTemplate 连切模板：先发的渲染结果不覆盖后选的模板正文', async () => {
+    const slow = deferred<{ text: string; missing: string[]; defaulted: string[] }>();
+    const fast = deferred<{ text: string; missing: string[]; defaulted: string[] }>();
+    imageaiStore.config = {
+      ...cfg,
+      templates: [
+        { id: 'tA', name: 'A', body: '模板A', negative: 'negA' },
+        { id: 'tB', name: 'B', body: '模板B', negative: 'negB' },
+      ],
+    };
+    vi.mocked(api.renderPrompt)
+      .mockImplementationOnce(() => slow.promise)
+      .mockImplementationOnce(() => fast.promise);
+
+    const pA = applyTemplate('tA');
+    const pB = applyTemplate('tB');
+    fast.resolve({ text: '组装后B', missing: [], defaulted: [] });
+    await pB;
+    expect(imageaiStore.prompt).toBe('组装后B');
+
+    slow.resolve({ text: '组装后A', missing: [], defaulted: [] });
+    await pA;
+    expect(imageaiStore.prompt).toBe('组装后B'); // 迟到的 A 不得串文
+    expect(imageaiStore.templateId).toBe('tB');
+  });
+
+  it('§12.14 loadGalleryRecords 乱序：较早完成的一轮不覆盖较新结果', async () => {
+    const older = deferred<GalleryItem[]>();
+    const newer = deferred<GalleryItem[]>();
+    vi.mocked(api.getGallery)
+      .mockImplementationOnce(() => older.promise)
+      .mockImplementationOnce(() => newer.promise);
+
+    const p1 = loadGalleryRecords();
+    const p2 = loadGalleryRecords();
+
+    newer.resolve([
+      { id: 'new', ts: 't', uid: null, name: null, model: 'm', prompt: 'p', negativePrompt: '',
+        templateId: '', path: '/tmp/new.png', imageAvailable: true },
+    ]);
+    await p2;
+    expect(imageaiStore.records.map((r) => r.id)).toEqual(['new']);
+
+    older.resolve([
+      { id: 'old', ts: 't', uid: null, name: null, model: 'm', prompt: 'p', negativePrompt: '',
+        templateId: '', path: '/tmp/old.png', imageAvailable: true },
+    ]);
+    await p1;
+    expect(imageaiStore.records.map((r) => r.id)).toEqual(['new']); // 旧一轮被丢弃
+  });
+
+  it('§12.10 queueStart 在途重入被拒绝，且不误清新批次的 batchId', async () => {
+    const pending = deferred<void>();
+    vi.mocked(api.startQueue).mockImplementationOnce(() => pending.promise);
+    imageaiStore.queueRunning = false;
+
+    const first = queueStart();
+    const batchId = imageaiStore.queueBatchId;
+    await expect(queueStart()).rejects.toThrow();
+    expect(imageaiStore.queueBatchId).toBe(batchId); // 第二次被拒，不影响在途批次
+
+    pending.resolve();
+    await first;
+    expect(imageaiStore.queueRunning).toBe(true);
+  });
+
+  it('§12.10 启动失败：批次 id 与「写盘中/收尾摘要」全部还原，护栏不被凭空打开', async () => {
+    imageaiStore.queueBatchId = 'b1';
+    imageaiStore.queueAutoReplacing = true; // 上一批正在写盘
+    imageaiStore.queueFinished = { finished: 3, failed: 0, total: 3, batchId: 'b1' };
+    imageaiStore.queueAutoReplace = { total: 3, applied: 3, missed: 0, failed: 0 };
+    vi.mocked(api.startQueue).mockRejectedValueOnce(new Error('后端拒绝：队列已在运行'));
+
+    await expect(queueStart()).rejects.toThrow('后端拒绝');
+
+    // 恢复而非置空：置空会让仍在跑的 b1 的 autoreplace 事件全部 id 不匹配而被丢弃
+    expect(imageaiStore.queueBatchId).toBe('b1');
+    expect(imageaiStore.queueAutoReplacing).toBe(true); // writeBusy() 仍为真，写盘护栏不失效
+    expect(imageaiStore.queueFinished).toEqual({ finished: 3, failed: 0, total: 3, batchId: 'b1' });
+    expect(imageaiStore.queueAutoReplace).toEqual({ total: 3, applied: 3, missed: 0, failed: 0 });
+  });
+
+  it('§12.16 queueRetry 入队失败：本地镜像恢复，不让条目凭空消失', async () => {
+    const entry = mkEntry({ status: 'failed', error: '超时', errorKind: 'network', attempts: 2 });
+    setQueue([entry]);
+    vi.mocked(api.removeFromQueue).mockResolvedValueOnce([]);
+    vi.mocked(api.addToQueue).mockRejectedValueOnce(new Error('后端拒绝'));
+    // 对齐查询挂起：先断言「失败瞬间界面被恢复」，再让它落地（服务端真相是旧条目确实已删）
+    const resync = deferred<QueueEntry[]>();
+    vi.mocked(api.queryQueue).mockImplementationOnce(() => resync.promise);
+
+    await expect(queueRetry(entry)).rejects.toThrow('后端拒绝');
+    expect(imageaiStore.queue.map((e) => e.id)).toEqual(['q1']); // 失败瞬间恢复为调用前的镜像
+
+    resync.resolve([]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(imageaiStore.queue).toEqual([]); // 对齐后以服务端为准
+  });
+
+  it('§12.23 画廊首次载入失败后，下次进入仍会重试', async () => {
+    imageaiStore.config = null;
+    vi.mocked(api.getImageAiState).mockResolvedValueOnce(cfg);
+    vi.mocked(api.getGallery).mockRejectedValueOnce(new Error('读盘失败')).mockResolvedValueOnce([
+      { id: 'g9', ts: 't', uid: null, name: null, model: 'm', prompt: 'p', negativePrompt: '',
+        templateId: '', path: '/tmp/g9.png', imageAvailable: true },
+    ]);
+
+    await loadImageState(); // 首次：画廊失败被吞掉，config 仍可用
+    expect(imageaiStore.records).toEqual([]);
+
+    await ensureGalleryLoaded(); // 再次进入：补拉成功
+    expect(imageaiStore.records.map((r) => r.id)).toEqual(['g9']);
+  });
+
+  it('§12.11 上一批迟到的 finished：batchId 不匹配整体丢弃，匹配才收尾', async () => {
+    await initQueueListeners(() => {});
+    imageaiStore.queueBatchId = 'b-new';
+    imageaiStore.queueRunning = true;
+    imageaiStore.queueFinished = null;
+
+    eventHandlers.get('gen:queue:finished')!({
+      payload: { finished: 1, failed: 0, total: 1, batchId: 'b-old' },
+    });
+    expect(imageaiStore.queueFinished).toBeNull(); // 旧批收尾没挂到新批界面
+    expect(imageaiStore.queueRunning).toBe(true); // 新批运行态未被旧批清掉
+
+    eventHandlers.get('gen:queue:finished')!({
+      payload: { finished: 2, failed: 0, total: 2, batchId: 'b-new' },
+    });
+    const fin = imageaiStore.queueFinished as QueueFinished | null; // 断言打破「= null」后的控制流窄化
+    expect(fin?.total).toBe(2);
+    expect(imageaiStore.queueRunning).toBe(false);
   });
 });

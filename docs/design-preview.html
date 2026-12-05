@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>FM24 NewGen Panel · 设计系统 NGM DS 1.1 · 界面预览与质量保障</title>
+<title>FM24 NewGen Panel · 设计系统 NGM DS 1.2 · 界面预览与质量保障</title>
 <style>
 /* ============================================================
    设计令牌：深色（默认，「教练席海军蓝」）——与 src-svelte/app.css :root 同序同组
@@ -47,9 +47,21 @@
   --pill-padding-y:3px; --pill-padding-x:11px; --pill-padding-y-sm:1px; --pill-padding-x-sm:var(--sp-4);
   /* ⑭ 角标 */
   --badge-size:16px; --badge-fs:10.5px;
-  /* ⑮ 组件尺寸 */
+  /* ⑮ 组件尺寸：通用控件高 → 表格行高 → 任务区/名单卡高度契约 → 组件专属 */
   --control-h:30px; --control-h-sm:26px; --control-h-xs:24px;
-  --table-row-h:40px; --scrollbar-size:10px; --thumb-queue-size:118px;
+  --table-row-h:38px; --table-head-h:38px;
+  /* 任务区最小高度：当前任务卡与替换台顶行双卡共用，两边上层高度因此相等 */
+  --task-min-h:290px;
+  /* 当前任务卡底部状态区固定高度：引导/完整性结论都在区内，提示出现或消失不改变卡高 */
+  --setup-status-h:26px;
+  /* 名单卡卡内固定开销（表头以外）= 内边距 20 + 边框 2 + Tab 29 + 边距 8 + 工具条 30
+     + 间隙 6 + 常驻横滚条 10 = 105px */
+  --roster-chrome-h:calc(var(--sp-4) + var(--sp-4) + 2px + 29px + 4px + 2px + 4px + var(--control-h) + 2px + 2px + var(--scrollbar-size));
+  /* 名单卡最小高度 = 卡内开销 + 表头 + 7 行 + 8px 亚像素余量 ≈ 417px（空间富余时仍被 flex 拉高） */
+  --roster-min-h:calc(var(--roster-chrome-h) + var(--table-head-h) + 7 * var(--table-row-h) + 8px);
+  /* 工具条单排时表头外固定区参考值：控件 30 + gap 2 + 边框 2 = 34 */
+  --table-chrome-h:34px;
+  --scrollbar-size:10px; --thumb-queue-size:118px;
   /* ⑯ 阴影 */
   --shadow-1:0 1px 2px rgba(0,0,0,.30); --shadow-2:0 6px 16px -6px rgba(0,0,0,.45);
   --shadow-pop:0 18px 48px rgba(0,0,0,.45); --shadow-accent:0 2px 10px -2px rgba(45,212,167,.45);
@@ -122,13 +134,25 @@ select option{background:var(--bg-surface);color:var(--text-1)}
 @media(max-width:900px){.app{grid-template-columns:200px minmax(0,1fr)}
   .content{padding:56px var(--sp-5) var(--sp-3)}}
 
-/* ============ 替换台读写分栏（左 320 写 / 右弹性读，<1100 上下堆叠） ============ */
-.wb-split{flex:1;min-height:0;min-width:0;
-  display:grid;grid-template-columns:320px minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:var(--sp-4)}
-.wb-write{min-width:0;display:flex;flex-direction:column;gap:var(--sp-4);overflow-y:auto}
-@media(max-width:1100px){
-  .wb-split{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
-  .wb-write{overflow:visible}
+/* ============ 替换台顶行：双卡并排（批量 : 单人 = 1 : 2），<1100 上下堆叠 ============ */
+.wb-write{min-width:0;display:grid;grid-template-columns:1fr 2fr;gap:var(--sp-4);
+  min-height:var(--task-min-h)}
+@media(max-width:1100px){.wb-write{grid-template-columns:minmax(0,1fr)}}
+/* 名单卡是单实例：DOM 里排在工作台之前（复用同一段标记），靠 order 排到工作台下方 */
+#wb-archive,#wb-replace,#wb-ai{order:1}
+#roster-card{order:2}
+/* 替换执行卡：容器查询锚点 + CTA 沉底 */
+.replace-card{display:flex;flex-direction:column;container-type:inline-size}
+.replace-card .cta-row{margin-top:auto}
+.mode-line{display:flex;align-items:center;gap:var(--sp-6);min-width:0;flex-wrap:wrap}
+.mode-line .seg3{flex:0 1 320px}
+.opt-line{display:flex;flex-wrap:wrap;gap:var(--sp-2) var(--sp-4)}
+.opt-line .switch{gap:var(--sp-2)}
+@container(max-width:360px){
+  .replace-card .path-row{grid-template-columns:minmax(0,1fr);gap:var(--sp-2)}
+  .replace-card .row-label{text-align:left}
+  .mode-line{flex-direction:column;align-items:stretch;gap:var(--sp-2)}
+  .mode-line .seg3{flex:1 1 auto}
 }
 .hint{margin:var(--sp-2) 0;color:var(--text-3);font-size:var(--fs-sm)}
 
@@ -156,9 +180,8 @@ select option{background:var(--bg-surface);color:var(--text-1)}
 .side-head{display:flex;justify-content:space-between;align-items:center;
   margin:var(--sp-5) 2px var(--sp-3);font-size:var(--fs-sm);color:var(--text-2);
   letter-spacing:.6px;font-weight:var(--fw-semibold)}
-.side-head .icon-btn{border:1px solid var(--hairline-2);background:var(--bg-raised);color:var(--text-2)}
-.side-head .icon-btn svg{width:12px;height:12px}
-.side-head .icon-btn:hover:not(:disabled){background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+.side-head .btn.sm svg{width:12px;height:12px}
+.side-head .btn.sm.primary svg{color:var(--accent-contrast)}
 .icon-btn{border:none;background:none;color:var(--text-3);cursor:pointer;border-radius:var(--radius-sm);
   font-size:var(--fs-md);padding:0;width:22px;height:22px;display:grid;place-items:center}
 .icon-btn:hover:not(:disabled){background:var(--bg-raised);color:var(--text-1)}
@@ -175,12 +198,20 @@ select option{background:var(--bg-surface);color:var(--text-1)}
 .group-list li:not(.current) .group-item:hover:not(:disabled){background:var(--bg-raised)}
 .group-item .g-name{font-size:var(--fs-md);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .group-list li.current .g-name{font-weight:var(--fw-semibold)}
+.g-tags{display:flex;align-items:center;gap:var(--sp-3);min-width:0}
 .g-rtf{display:flex;align-items:center;gap:var(--sp-2);font-size:var(--fs-xs);color:var(--text-3)}
 .g-rtf::before{content:"";width:6px;height:6px;border-radius:var(--radius-circle);background:var(--text-3);flex-shrink:0}
 .g-rtf.ok{color:var(--ok)}.g-rtf.ok::before{background:var(--ok)}
-.group-list .icon-btn.danger{align-self:center;border:1px solid transparent;background:transparent;color:var(--text-2)}
-.group-list .icon-btn.danger svg{width:12px;height:12px}
-.group-list .icon-btn.danger:hover:not(:disabled){background:var(--danger-soft);border-color:var(--danger);color:var(--danger)}
+/* 组删除：竖排「删除」贴着组项右缘，只在与本组交互时才显形，避免一排红叉争夺视线 */
+.group-del{border:none;background:transparent;cursor:pointer;color:var(--text-3);
+  display:flex;align-items:stretch;justify-content:center;writing-mode:vertical-rl;text-orientation:upright;
+  font-size:var(--fs-xs);font-weight:var(--fw-semibold);padding:0 4px;flex-shrink:0;align-self:stretch;
+  letter-spacing:1px;transition:color var(--dur-fast) var(--ease-out),background-color var(--dur-fast) var(--ease-out)}
+.group-del:hover:not(:disabled){background:var(--danger-soft);color:var(--danger)}
+.group-del:disabled{opacity:.55;cursor:not-allowed}
+/* 全局配置区：与 profile 无关的两枚小按钮，纵向堆叠等宽 */
+.global-actions{display:flex;flex-direction:column;gap:var(--sp-2)}
+.global-actions .btn.sm{width:100%}
 .side-foot{margin-top:auto;padding:var(--sp-5) var(--sp-6);border-top:1px solid var(--hairline);
   display:flex;flex-wrap:nowrap;gap:var(--sp-1);align-items:center}
 .side-foot .link{padding:var(--pill-padding-y) var(--sp-2);border-radius:var(--radius-pill);color:var(--text-3);
@@ -221,7 +252,10 @@ select option{background:var(--bg-surface);color:var(--text-1)}
 .wb.current{color:var(--text-1);font-weight:var(--fw-semibold);background:var(--accent-soft);border-color:var(--accent)}
 .wb.current .num{border-color:var(--accent);color:var(--accent);background:var(--bg-surface)}
 .wb-dot{width:var(--sp-3);height:var(--sp-3);border-radius:var(--radius-circle);flex-shrink:0;background:var(--hairline-2)}
-.wb-dot.ok{background:var(--ok)}.wb-dot.warn{background:var(--warn)}.wb-dot.idle{background:var(--text-3)}
+/* 四态：normal=绿（可开工）/ running=青（本台在跑）/ blocked=琥珀（缺前置）/ failed=红（上次失败） */
+.wb-dot.ok{background:var(--ok)}.wb-dot.warn{background:var(--warn)}
+.wb-dot.running{background:var(--accent)}.wb-dot.danger{background:var(--danger)}
+.wb-dot.idle{background:var(--text-3)}
 .wb-badge{min-width:var(--badge-size);height:var(--badge-size);padding:0 var(--sp-1);
   border-radius:var(--radius-pill);background:var(--accent);color:var(--accent-contrast);
   font-size:var(--badge-fs);font-weight:var(--fw-semibold);display:inline-grid;place-items:center;flex-shrink:0}
@@ -233,7 +267,7 @@ select option{background:var(--bg-surface);color:var(--text-1)}
 
 /* ============ 卡片原语（.card 业务台 / .pcard AI 台，同一几何契约） ============ */
 .card,.pcard{background:var(--bg-surface);border:1px solid var(--hairline);
-  border-radius:var(--radius-lg);padding:var(--sp-5) var(--sp-6);box-shadow:var(--shadow-1);min-width:0}
+  border-radius:var(--radius-lg);padding:var(--sp-4) var(--sp-6);box-shadow:var(--shadow-1);min-width:0}
 .card-title{display:flex;align-items:center;gap:var(--sp-3);font-size:var(--fs-lg);
   font-weight:var(--fw-semibold);margin-bottom:var(--sp-3);color:var(--text-1)}
 .card-title .muted{font-weight:400}
@@ -242,7 +276,8 @@ select option{background:var(--bg-surface);color:var(--text-1)}
 .pcard-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:var(--sp-3)}
 .pcard-h>span{display:inline-flex;align-items:center;font-size:var(--fs-lg);font-weight:var(--fw-semibold);color:var(--text-1)}
 .pcard-h>span::before{margin-right:var(--sp-3)}
-.card.grow,.pcard.grow{flex:1;min-height:220px;display:flex;flex-direction:column;min-width:0}
+.card.grow{flex:1;min-height:var(--roster-min-h);display:flex;flex-direction:column;min-width:0}
+.pcard.grow{flex:1;min-height:220px;display:flex;flex-direction:column;min-width:0}
 .card-body{flex:1;min-height:0;min-width:0;overflow:auto;display:flex;flex-direction:column}
 .muted{color:var(--text-3)}.small{font-size:var(--fs-sm)}.flex-1{flex:1}.w-full{width:100%}.mono{font-family:var(--mono)}
 .statusline{display:flex;align-items:center;gap:var(--sp-3);margin-top:var(--sp-3);
@@ -252,6 +287,21 @@ select option{background:var(--bg-surface);color:var(--text-1)}
 .rule-row{margin-top:var(--sp-3);padding-top:var(--sp-3);border-top:1px solid var(--hairline);
   display:flex;align-items:center;gap:var(--sp-4);flex-wrap:wrap}
 .rule-row .note{color:var(--text-3);font-size:var(--fs-sm)}
+/* ---- 当前任务卡：高度契约 + 名单来源行 ---- */
+.setup-card{min-height:var(--task-min-h)}
+.setup-card .path-row{grid-template-columns:132px minmax(0,1fr) auto}
+/* 名单来源行：左标签 + 分段控件，与替换台模式行同档；顶部一条分割线，落在头像包 config.xml 行下方 */
+.source-row{display:grid;grid-template-columns:132px minmax(0,1fr);align-items:center;
+  gap:var(--sp-4);border-top:1px solid var(--hairline);padding-top:2px;margin:var(--sp-2) 0}
+.source-row .row-label{text-align:right;color:var(--text-2)}
+.source-row .source-seg{justify-self:start;width:min(100%,320px)}
+/* 底部状态区：高度锁死，引导提示单行省略（悬停看全文），提示出现/消失都不改变卡高。
+   margin-top:auto 只为预览稿服务：切换名单来源时隐藏的那行不留空洞，状态区始终贴卡底 */
+.setup-status{min-height:var(--setup-status-h);display:flex;align-items:center;
+  gap:var(--sp-3);min-width:0;margin-top:auto}
+.setup-status .statusline{margin-top:0}
+.line-1{display:block;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.scan-fail{color:var(--warn)}
 .empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--sp-4);
   min-height:150px;text-align:center;color:var(--text-3);font-size:var(--fs-md);line-height:1.7;
   padding:var(--sp-8);border:1px dashed var(--hairline-2);border-radius:var(--radius-lg);background:var(--bg-inset)}
@@ -409,44 +459,48 @@ button.thumb-btn{appearance:none;border:0;padding:0;background:none;line-height:
 .thumb-ph{display:inline-flex;align-items:center;justify-content:center;height:var(--control-h);
   min-width:var(--control-h);max-width:60px;padding:0 var(--sp-1);color:var(--text-3);font-size:var(--fs-xs);white-space:nowrap}
 .gen-send.on{border-color:var(--accent);color:var(--accent)}
-table.grid.dense th,table.grid.dense td{padding-left:var(--sp-3);padding-right:var(--sp-3)}
-table.grid.dense .clamp{overflow:hidden;text-overflow:ellipsis}
-table.grid.dense .clamp-name{max-width:120px}
 
-/* ============ 单人替换球员卡 ============ */
-.player-card{display:flex;gap:var(--sp-7);flex-wrap:wrap}
+/* ============ 单人替换球员卡（搜索列 : 控件列 / 头像 : 属性 / 动作整行） ============ */
+.player-card{display:grid;grid-template-columns:150px minmax(0,1fr);
+  grid-template-rows:auto 150px auto;
+  grid-template-areas:"search controls" "face side" "actions actions";
+  gap:var(--sp-2) var(--sp-4)}
 .viewer-card{container-type:inline-size}
-.face-col{display:flex;align-items:center;gap:var(--sp-5)}
-.face{width:168px;height:168px;border-radius:var(--radius-xl);object-fit:cover;
+/* 搜索框列宽由 150px 头像定死，撑满即与头像等宽 */
+.pc-search{grid-area:search;min-width:0}
+.pc-search .search{width:100%;flex:none;max-width:none;min-width:0}
+/* 控件列：搜索按钮 1 份、导航 2 份；导航内两个按钮各 1 份，计数不参与等分 */
+.pc-controls{grid-area:controls;display:flex;align-items:stretch;gap:var(--sp-3)}
+.pc-controls>.btn.sm{flex:1 1 0;min-width:0}
+.pc-controls>.face-nav{flex:2 1 0;min-width:0;display:flex;gap:var(--sp-2);align-items:stretch}
+.pc-controls>.face-nav>.btn.sm{flex:1 1 0;min-width:0;white-space:nowrap}
+.pc-face{grid-area:face;display:flex;align-items:center}
+.face{width:150px;height:150px;border-radius:var(--radius-xl);object-fit:cover;
   box-shadow:0 0 0 1px var(--hairline-2),var(--shadow-2)}
-.face-empty{width:168px;height:168px;border-radius:var(--radius-xl);border:1px dashed var(--hairline-2);
+.face-empty{width:150px;height:150px;border-radius:var(--radius-xl);border:1px dashed var(--hairline-2);
   display:grid;place-items:center;color:var(--text-3);background:var(--bg-inset);
   font-size:var(--fs-md);padding:var(--sp-5);text-align:center}
-.face-side{flex:1 1 150px;min-width:0;max-width:240px;display:flex;flex-direction:column;gap:var(--sp-3)}
-.face-side>.search{flex:none;max-width:none}
+/* 属性区高度锁死等于头像（150px），超出内部滚动 */
+.pc-side{grid-area:side;min-width:0;min-height:0;overflow-y:auto;padding-right:var(--sp-2)}
 .face-nav{display:flex;align-items:center;gap:var(--sp-2)}
-.face-nav>.btn{flex:1}
-.player-info{flex:1;min-width:380px;display:flex;flex-direction:column;gap:var(--sp-6)}
-.player-head{display:flex;align-items:center;column-gap:var(--sp-6);row-gap:var(--sp-3);
-  flex-wrap:wrap;margin-left:var(--sp-3)}
-.player-head h2{font-size:var(--fs-2xl);font-weight:var(--fw-bold);margin:0;letter-spacing:.2px;
-  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.face-nav>span{flex:none}
+.player-info{min-width:0;display:flex;flex-direction:column;gap:var(--sp-3)}
 .meta-row{display:flex;gap:var(--sp-2);flex-wrap:wrap}
 .meta{display:inline-flex;align-items:center;gap:var(--sp-2);font-size:var(--fs-sm);color:var(--text-2);
   background:var(--bg-raised);border-radius:var(--radius-pill);padding:var(--pill-padding-y) var(--pill-padding-x)}
 .meta b{color:var(--text-1);font-weight:var(--fw-semibold)}
 .meta.accent,.meta.accent b{color:var(--accent)}
 .meta.mono b{font-family:var(--mono);font-weight:var(--fw-medium);white-space:normal;word-break:break-all}
-.replace-row{display:flex;gap:var(--sp-3);margin-top:auto;flex-wrap:wrap;align-items:center}
-.replace-row .input-wrap{flex:1;min-width:160px}
-.replace-actions{display:flex;gap:var(--sp-3);margin-top:var(--sp-3)}
+.meta.bold b{font-weight:var(--fw-bold)}
+.replace-actions{grid-area:actions;display:flex;gap:var(--sp-3)}
 .replace-actions>.btn{flex:1;min-width:0;padding-inline:var(--sp-4);white-space:nowrap}
 .gen-src-btn.on{border-color:var(--accent);color:var(--accent)}
+/* 窄容器（≤360：窄窗口下顶行双卡被压窄）：搜索→控件→头像→信息→动作 纵堆 */
 @container(max-width:360px){
-  .player-card{flex-direction:column;gap:var(--sp-5)}
-  .face-col{align-items:flex-start;gap:var(--sp-4)}
+  .player-card{grid-template-columns:minmax(0,1fr);grid-template-rows:none;
+    grid-template-areas:"search" "controls" "face" "side" "actions";gap:var(--sp-4)}
   .face,.face-empty{width:112px;height:112px}
-  .player-info{min-width:0}
+  .pc-side{overflow:visible}
 }
 
 /* ============ 状态栏 ============ */
@@ -733,7 +787,7 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
 
 <!-- 设计稿控制条（仅本文件用，不进入应用） -->
 <div class="preview-bar">
-  <span class="tag">FM24 NewGen Panel v2 · 实现稿（已落地）</span>
+  <span class="tag">FM24 NewGen Panel v2 · NGM DS 1.2（已落地）</span>
   <button data-view="app" class="on" onclick="switchView('app')">界面预览</button>
   <button data-view="design" onclick="switchView('design')">设计系统</button>
   <button data-view="qa" onclick="switchView('qa')">质量保障</button>
@@ -762,8 +816,9 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
 
     <section>
       <div class="side-head"><span>存档资料</span>
-        <button class="icon-btn" title="新建 Profile">
+        <button class="btn sm" title="新建 Profile">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          新建 Profile
         </button>
       </div>
       <select class="w-full"><option>我的曼联档 2026</option><option>诺丁汉森林档</option><option>No Profile</option></select>
@@ -775,36 +830,48 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
 
     <section>
       <div class="side-head"><span>头像包（组）</span>
-        <button class="icon-btn" title="关联新的头像包目录">
+        <button class="btn sm" title="关联新的头像包目录">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          关联目录
         </button>
       </div>
       <ul class="group-list">
         <li class="current">
           <button class="group-item" title="D:\FootballManager\graphics\faces\DF11 Megapack 2026">
             <span class="g-name">DF11 Megapack 2026</span>
-            <span class="g-rtf ok">RTF ✓</span>
+            <span class="g-tags">
+              <span class="g-rtf ok">RTF ✓</span>
+              <span class="g-rtf ok">FM ✓</span>
+            </span>
           </button>
-          <button class="icon-btn danger" title="删除组">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
-          </button>
+          <button class="group-del" title="删除关联头像包">删除</button>
         </li>
         <li>
           <button class="group-item">
             <span class="g-name">FM24 NewGen Panel 标准二备份</span>
-            <span class="g-rtf">未设置 RTF</span>
+            <span class="g-tags">
+              <span class="g-rtf">未设置 RTF</span>
+              <span class="g-rtf">未设置 FM</span>
+            </span>
           </button>
-          <button class="icon-btn danger" title="删除组">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
-          </button>
+          <button class="group-del" title="删除关联头像包">删除</button>
         </li>
       </ul>
     </section>
 
+    <!-- 全局配置区：与 profile 无关，全局生效（原在「当前任务」卡底部的规则/国籍入口迁入） -->
+    <section>
+      <div class="side-head"><span>全局配置</span></div>
+      <div class="global-actions">
+        <button class="btn sm" onclick="toggleModal()" title="编辑抽图规则 json，保存后下次替换/检查完整性即生效">规则配置</button>
+        <button class="btn sm" title="编辑三字码 ↔ 各语言国籍全称映射">国籍对照表</button>
+      </div>
+    </section>
+
     <div class="side-foot">
-      <button class="link small">首页</button>
-      <button class="link small">教程</button>
-      <button class="link small">FAQ</button>
+      <button class="link small" title="打开项目仓库">首页</button>
+      <button class="link small" title="打开独立帮助窗口（可拖到主窗口外）">教程</button>
+      <button class="link small" title="打开独立帮助窗口（可拖到主窗口外）">FAQ</button>
       <details class="lang-menu">
         <summary class="link small" title="切换界面语言">语言</summary>
         <ul>
@@ -830,14 +897,14 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
         <li>
           <button class="wb" data-wb="replace" onclick="switchWb('replace')">
             <span class="num">2</span><span>批量/单人头像替换</span>
-            <span class="wb-dot warn" title="还差几项，点进去看提示"></span>
+            <span class="wb-dot warn" title="缺前置条件（未选头像包/名单），点进去看提示"></span>
           </button>
         </li>
         <li class="wb-line" aria-hidden="true"></li>
         <li>
           <button class="wb" data-wb="ai" onclick="switchWb('ai')">
             <span class="num">3</span><span>AI 生成头像</span>
-            <span class="wb-dot idle" title="尚未开始"></span>
+            <span class="wb-dot running" title="本台有任务在跑"></span>
             <span class="wb-badge" title="生成队列">2</span>
           </button>
         </li>
@@ -845,10 +912,11 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
       <span class="wb-scope">我的曼联档 2026 · DF11 Megapack 2026</span>
     </div>
 
-    <!-- ══════════ 工作台一：存档资料 ══════════ -->
+    <!-- ══════════ 工作台一：存档资料（单列全宽：当前任务卡 + 共享名单卡） ══════════ -->
     <div id="wb-archive">
-      <section class="card">
+      <section class="card setup-card">
         <div class="card-title">当前任务 <span class="muted small">我的曼联档 2026</span></div>
+        <!-- ① 头像包目录 -->
         <div class="path-row">
           <label>头像包：</label>
           <div class="input-wrap">
@@ -857,38 +925,74 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
           </div>
           <div class="path-actions"><button class="btn">检查完整性</button><button class="btn">扫描头像</button></div>
         </div>
+        <!-- ② 头像包 live config.xml：FM 实际读取的映射文件（与 ④ 存档快照是两份文件） -->
         <div class="path-row">
-          <label>RTF 名单：</label>
+          <label>头像包 config.xml：</label>
+          <div class="input-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8 13h8M8 17h6"/></svg>
+            <input type="text" readonly value="D:\FootballManager\graphics\faces\DF11 Megapack 2026\config.xml" />
+          </div>
+          <div class="path-actions"><button class="btn">读取快照</button><button class="btn">打开文件</button></div>
+        </div>
+        <!-- ③ 名单来源：分段切换下方「当前文件」的输入路线，切换不自动扫描（本稿可点，演示三条路线） -->
+        <div class="source-row">
+          <span class="row-label">名单来源：</span>
+          <div class="seg3 source-seg" role="group" aria-label="名单来源">
+            <button class="active" aria-pressed="true" onclick="setSource('rtf')">RTF</button>
+            <button aria-pressed="false" onclick="setSource('fm')">FM24 存档</button>
+            <button aria-pressed="false" onclick="setSource('memory')">运行中游戏</button>
+          </div>
+        </div>
+        <div class="path-row" data-srcrow="rtf">
+          <label>当前文件：</label>
           <div class="input-wrap">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8 13h8M8 17h6"/></svg>
             <input type="text" readonly value="D:\exports\newgens_2026_squad.rtf" />
           </div>
           <div class="path-actions"><button class="btn">选择RTF</button><button class="btn">扫描RTF</button></div>
         </div>
+        <div class="path-row hidden" data-srcrow="fm">
+          <label>当前文件：</label>
+          <div class="input-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8 13h8M8 17h6"/></svg>
+            <input type="text" readonly value="D:\Documents\Sports Interactive\Football Manager 2024\games\我的曼联档 2026.fm" />
+          </div>
+          <div class="path-actions"><button class="btn">选择存档</button><button class="btn">扫描存档</button></div>
+        </div>
+        <div class="path-row hidden" data-srcrow="memory">
+          <label>当前文件：</label>
+          <div class="input-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8 13h8M8 17h6"/></svg>
+            <input type="text" readonly value="运行中的 FM24（无需文件路径）" />
+          </div>
+          <div class="path-actions"><button class="btn">读取游戏</button></div>
+        </div>
+        <!-- ④ 存档 config.xml：本档本组的快照副本，与 ② 共用同一组按钮 -->
         <div class="path-row">
-          <label>config.xml：</label>
+          <label>存档 config.xml：</label>
           <div class="input-wrap">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8 13h8M8 17h6"/></svg>
             <input type="text" readonly value="D:\FM24-NewGen-Panel\.user\我的曼联档 2026\DF11 Megapack 2026.xml" />
           </div>
-          <div class="path-actions"><button class="btn">读取快照</button><button class="btn">查看位置</button></div>
+          <div class="path-actions"><button class="btn">读取快照</button><button class="btn">打开文件</button></div>
         </div>
-        <div class="statusline">
-          <span class="pill ok"><span class="dot"></span>标准2：14 个配置目录齐全</span>
-          <span class="note">另含 2 个未配置目录（不参与抽图）</span>
-        </div>
-        <div class="rule-row">
-          <button class="btn" onclick="toggleModal()">规则配置</button>
-          <span class="note">抽图规则来自规则 json（可编辑），保存后下次替换/检查完整性即生效</span>
+        <!-- ⑤ 底部状态区：高度锁死 26px —— 引导/完整性结论都在区内，提示出现或消失都不改变卡高 -->
+        <div class="setup-status">
+          <div class="statusline">
+            <span class="pill ok"><span class="dot"></span>标准2：14 个配置目录齐全</span>
+            <span class="note">另含 2 个未配置目录（不参与抽图）</span>
+          </div>
         </div>
       </section>
+    </div>
 
-      <!-- 名单/快照 二 Tab（两工作台共享同一份选择）；存档台为全宽审阅列集（含勾选/拓展列/去抽图） -->
-      <section class="card grow" data-tabgroup="archive">
-        <div class="seg-tabs">
-          <button class="active" data-tab="table" onclick="dataTab('archive','table')">名单预览</button>
-          <button data-tab="snapshot" onclick="dataTab('archive','snapshot')">快照预览</button>
-        </div>
+    <!-- 名单/快照 二 Tab：单实例，两个工作台共用同一份组件（切台不重建，页码/搜索/排序/滚动原样保留）；
+         AI 台不渲染本卡。DOM 里排在替换台之前，靠 .content 的 order 排到工作台下方 -->
+    <section class="card grow" id="roster-card" data-tabgroup="roster">
+      <div class="seg-tabs">
+        <button class="active" data-tab="table" onclick="dataTab('roster','table')">名单预览</button>
+        <button data-tab="snapshot" onclick="dataTab('roster','snapshot')">快照预览</button>
+      </div>
         <div class="card-body">
           <div data-tabpane="table" class="table-pane">
             <div class="table-toolbar">
@@ -900,10 +1004,12 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
               <label class="newgen-filter"><span>随机人</span>
                 <select><option>任意</option><option selected>是</option><option>否</option></select>
               </label>
+              <!-- 拓展列开关：两工作台同一控件、默认展开；关闭只留基础字段列 -->
+              <label class="switch"><input type="checkbox" checked /><span class="track"></span>拓展列</label>
               <span class="flex-1"></span>
               <div class="pager">
                 <button class="btn" title="上一页"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
-                <span>第 1 / 1,560 页</span>
+                <span>第 1 / 1,783 页</span>
                 <button class="btn" title="下一页"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
                 <span class="pager-jump">前往<input class="jump-input mono" type="text" inputmode="numeric" value="1" aria-label="输入页码后回车快速跳转" />页<button class="btn">跳转</button></span>
               </div>
@@ -922,7 +1028,6 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
                   <th class="static c" title="去抽图"></th>
                 </tr></thead>
                 <tbody>
-                  <tr><td class="c"><input type="checkbox" aria-label="选择球员 Pepe Sáenz" /></td><td class="mono">r-2000472008</td><td>ESP</td><td>USA</td><td>Pepe Sáenz</td><td class="c"><button class="thumb-btn" title="r-2000472008"><img class="thumb" src="../app-icon.png" alt="" /></button></td><td class="c">1</td><td class="c">12</td><td class="c">1</td><td class="c">2</td><td class="c"><span class="tag-yes">是</span></td><td class="c">男</td><td class="c">15</td><td class="c">176</td><td>Atlético Madrid B</td><td>马德里</td><td class="c">88</td><td class="c">135</td><td class="c">92</td><td class="c"><button class="btn sm">去抽图</button></td></tr>
                   <tr><td class="c"><input type="checkbox" aria-label="选择球员 Kaio Mendes" /></td><td class="mono">r-2000472104</td><td>BRA</td><td>—</td><td>Kaio Mendes</td><td class="c"><button class="thumb-btn" title="r-2000472104"><img class="thumb" src="../app-icon.png" alt="" /></button></td><td class="c">3</td><td class="c">4</td><td class="c">6</td><td class="c">5</td><td class="c"><span class="tag-yes">是</span></td><td class="c">男</td><td class="c">16</td><td class="c">182</td><td>Santos FC</td><td>桑托斯</td><td class="c">74</td><td class="c">128</td><td class="c">81</td><td class="c"><button class="btn sm">去抽图</button></td></tr>
                   <tr><td class="c"><input type="checkbox" aria-label="选择球员 Alfie Whitmore" /></td><td class="mono">r-2000472255</td><td>ENG</td><td>SCO</td><td>Alfie Whitmore</td><td class="c"><button class="thumb-btn" title="r-2000472255"><img class="thumb" src="../app-icon.png" alt="" /></button></td><td class="c">2</td><td class="c">9</td><td class="c">0</td><td class="c">1</td><td class="c"><span class="tag-yes">是</span></td><td class="c">男</td><td class="c">16</td><td class="c">179</td><td>Nottingham Forest</td><td>诺丁汉</td><td class="c">79</td><td class="c">142</td><td class="c">86</td><td class="c"><button class="btn sm">去抽图</button></td></tr>
                   <tr><td class="c"><input type="checkbox" aria-label="选择球员 佐藤 蓮" /></td><td class="mono">r-2000472331</td><td>JPN</td><td>—</td><td>佐藤 蓮</td><td class="c"><button class="thumb-btn" title="r-2000472331"><img class="thumb" src="../app-icon.png" alt="" /></button></td><td class="c">1</td><td class="c">1</td><td class="c">7</td><td class="c">1</td><td class="c"><span class="tag-yes">是</span></td><td class="c">男</td><td class="c">15</td><td class="c">170</td><td>川崎フロンターレ</td><td>川崎</td><td class="c">71</td><td class="c">120</td><td class="c">77</td><td class="c"><button class="btn sm">去抽图</button></td></tr>
@@ -946,7 +1051,7 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
               <span class="flex-1"></span>
               <div class="pager">
                 <button class="btn" title="上一页"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
-                <span>第 1 / 1,560 页</span>
+                <span>第 1 / 1,783 页</span>
                 <button class="btn" title="下一页"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
                 <span class="pager-jump">前往<input class="jump-input mono" type="text" inputmode="numeric" value="1" aria-label="输入页码后回车快速跳转" />页<button class="btn">跳转</button></span>
               </div>
@@ -969,24 +1074,24 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
           </div>
         </div>
       </section>
-    </div>
 
-    <!-- ══════════ 工作台二：批量/单人头像替换（读写分栏） ══════════ -->
+    <!-- ══════════ 工作台二：批量/单人头像替换（顶行双卡 + 共享名单卡） ══════════ -->
     <div id="wb-replace" class="hidden">
-      <div class="wb-split">
-        <div class="wb-write">
-          <section class="card">
+      <div class="wb-write">
+          <section class="card replace-card">
             <div class="card-title">替换执行</div>
-            <div class="path-row" style="grid-template-columns:1fr">
-              <div style="display:flex;align-items:center;gap:16px;min-width:0;flex-wrap:wrap">
-                <span class="row-label" style="width:auto">模式：</span>
-                <div class="seg3" style="flex:0 1 320px"><button class="active">保留</button><button>覆写</button><button>生成</button></div>
+            <!-- 模式行：标签 + 三分段 + 一句说明（说明在窄卡里自动折到下一行） -->
+            <div class="path-row">
+              <span class="row-label">模式：</span>
+              <div class="mode-line">
+                <div class="seg3" role="group" aria-label="替换模式"><button class="active" aria-pressed="true">保留</button><button aria-pressed="false">覆写</button><button aria-pressed="false">生成</button></div>
                 <span class="muted small">保留已换过的球员，只为新球员补图（推荐日常增量）</span>
               </div>
             </div>
-            <div class="path-row" style="grid-template-columns:1fr;margin-top:8px">
-              <div style="display:flex;gap:20px;flex-wrap:wrap;align-items:center">
-                <span class="row-label" style="width:auto">选项设置：</span>
+            <!-- 选项行：三个开关同一行，优先缩边距不折行 -->
+            <div class="path-row">
+              <span class="row-label">选项设置：</span>
+              <div class="opt-line">
                 <label class="switch"><input type="checkbox" checked /><span class="track"></span>允许复用图片</label>
                 <label class="switch"><input type="checkbox" checked /><span class="track"></span>仅随机人</label>
                 <label class="switch"><input type="checkbox" checked /><span class="track"></span>写入前备份</label>
@@ -1003,112 +1108,57 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
 
           <section class="card viewer-card">
             <div class="card-title">单人替换</div>
+            <!-- 网格：搜索 / 控件 · 头像 / 属性 · 动作整行；150px 列宽即头像宽 -->
             <div class="player-card">
-              <div class="face-col">
+              <div class="pc-search">
+                <div class="search">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+                  <input type="search" placeholder="搜索 UID / 姓名 / 国籍 / 俱乐部…" value="Chidi" aria-label="搜索球员" />
+                </div>
+              </div>
+              <div class="pc-controls">
+                <button type="button" class="btn sm"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>搜索</button>
+                <div class="face-nav">
+                  <button type="button" class="btn sm">上一个</button>
+                  <span class="muted small">1/3</span>
+                  <button type="button" class="btn sm">下一个</button>
+                </div>
+              </div>
+              <div class="pc-face">
                 <img class="face" src="../app-icon.png" alt="球员预览" />
-                <div class="face-side">
-                  <div class="search">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-                    <input type="search" placeholder="搜索 UID / 姓名 / 国籍 / 俱乐部…" value="Chidi" aria-label="搜索球员" />
-                  </div>
-                  <button type="button" class="btn sm"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>搜索</button>
-                  <div class="face-nav">
-                    <button type="button" class="btn sm">上一个</button>
-                    <span class="muted small">1/3</span>
-                    <button type="button" class="btn sm">下一个</button>
+              </div>
+              <div class="pc-side">
+                <div class="player-info">
+                  <div class="meta-row">
+                    <span class="meta mono">UID <b>r-2000472488</b></span>
+                    <span class="meta bold">姓名 <b>Chidi Okonkwo</b></span>
+                    <span class="meta">国籍 <b>NGA</b></span>
+                    <span class="meta">第二国籍 <b>ENG</b></span>
+                    <span class="meta">发长 <b>4</b></span>
+                    <span class="meta">发色 <b>2</b></span>
+                    <span class="meta">种族 <b>10</b></span>
+                    <span class="meta">肤色 <b>3</b></span>
+                    <span class="meta accent">随机人 <b>是</b></span>
+                    <span class="meta">性别 <b>男</b></span>
+                    <span class="meta">年龄 <b>16</b></span>
+                    <span class="meta">身高 <b>181</b></span>
+                    <span class="meta">俱乐部 <b>Nottingham Forest</b></span>
+                    <span class="meta">所在地 <b>诺丁汉</b></span>
+                    <span class="meta">能力 <b>83</b></span>
+                    <span class="meta">潜力 <b>150</b></span>
+                    <span class="meta mono">当前映射 <b>African\00487.png</b></span>
                   </div>
                 </div>
               </div>
-              <div class="player-info">
-                <div class="player-head"><h2 title="Chidi Okonkwo">Chidi Okonkwo</h2></div>
-                <div class="meta-row">
-                  <span class="meta">国籍 <b>NGA</b></span>
-                  <span class="meta">第二国籍 <b>ENG</b></span>
-                  <span class="meta">发长 <b>4</b></span>
-                  <span class="meta">发色 <b>2</b></span>
-                  <span class="meta">种族 <b>10</b></span>
-                  <span class="meta">肤色 <b>3</b></span>
-                  <span class="meta accent">随机人 <b>是</b></span>
-                  <span class="meta">性别 <b>男</b></span>
-                  <span class="meta">年龄 <b>16</b></span>
-                  <span class="meta">身高 <b>181</b></span>
-                  <span class="meta">俱乐部 <b>Nottingham Forest</b></span>
-                  <span class="meta">所在地 <b>诺丁汉</b></span>
-                  <span class="meta">能力 <b>83</b></span>
-                  <span class="meta">潜力 <b>150</b></span>
-                  <span class="meta mono">当前映射 <b>African\00487.png</b></span>
-                </div>
-                <div class="replace-row">
-                  <div class="input-wrap">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-                    <input type="text" placeholder="输入新图片路径…" value="D:\NewGen-Pack\African\02914.png" aria-label="替换图片路径" />
-                  </div>
-                  <button class="btn">浏览</button>
-                </div>
-                <div class="replace-actions">
-                  <button class="btn primary">指定替换</button>
-                  <button class="btn">重掷替换</button>
-                  <button class="btn gen-src-btn">送生图</button>
-                </div>
+              <!-- 四枚按钮等分整行：选图不再占输入框，路径回显在按钮悬停提示里 -->
+              <div class="replace-actions">
+                <button class="btn" title="D:\NewGen-Pack\African\02914.png">选头像</button>
+                <button class="btn primary">指定替换</button>
+                <button class="btn">重掷替换</button>
+                <button class="btn gen-src-btn">送生图</button>
               </div>
             </div>
           </section>
-        </div>
-
-        <!-- 右栏读视图：dense 精简列（默认 10 列，拓展列开关补齐） -->
-        <section class="card grow" data-tabgroup="replace">
-          <div class="seg-tabs">
-            <button class="active" data-tab="table" onclick="dataTab('replace','table')">名单预览</button>
-            <button data-tab="snapshot" onclick="dataTab('replace','snapshot')">快照预览</button>
-          </div>
-          <div class="card-body">
-            <div data-tabpane="table" class="table-pane">
-              <div class="table-toolbar">
-                <div class="search">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-                  <input type="search" placeholder="搜索 UID / 姓名 / 国籍 / 俱乐部…" aria-label="搜索" />
-                </div>
-                <button class="btn sm">加入队列（2）</button>
-                <label class="newgen-filter"><span>随机人</span>
-                  <select><option>任意</option><option selected>是</option><option>否</option></select>
-                </label>
-                <label class="switch"><input type="checkbox" /><span class="track"></span>拓展列</label>
-                <span class="flex-1"></span>
-                <div class="pager">
-                  <button class="btn" title="上一页"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
-                  <span>第 1 / 1,560 页</span>
-                  <button class="btn" title="下一页"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
-                  <span class="pager-jump">前往<input class="jump-input mono" type="text" inputmode="numeric" value="1" aria-label="输入页码后回车快速跳转" />页<button class="btn">跳转</button></span>
-                </div>
-              </div>
-              <div class="table-scroll">
-                <table class="grid dense">
-                  <thead><tr>
-                    <th class="static c"><input type="checkbox" aria-label="全选或取消本页球员" /></th>
-                    <th role="button" tabindex="0">UID <svg class="sort-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></th>
-                    <th role="button" tabindex="0">国籍</th><th class="static">第二国籍</th><th role="button" tabindex="0">姓名</th>
-                    <th class="static c">头像</th><th class="static c">发长</th><th class="static c">发色</th><th role="button" tabindex="0" class="c">种族</th>
-                    <th class="static c"></th>
-                  </tr></thead>
-                  <tbody>
-                    <tr><td class="c"><input type="checkbox" /></td><td class="mono">r-2000472008</td><td>ESP</td><td>USA</td><td class="clamp clamp-name" title="Pepe Sáenz">Pepe Sáenz</td><td class="c"><button class="thumb-btn"><img class="thumb" src="../app-icon.png" alt="" /></button></td><td class="c">1</td><td class="c">12</td><td class="c">1</td><td class="c"><button class="btn sm">去抽图</button></td></tr>
-                    <tr><td class="c"><input type="checkbox" /></td><td class="mono">r-2000472104</td><td>BRA</td><td>—</td><td class="clamp clamp-name">Kaio Mendes</td><td class="c"><button class="thumb-btn"><img class="thumb" src="../app-icon.png" alt="" /></button></td><td class="c">3</td><td class="c">4</td><td class="c">6</td><td class="c"><button class="btn sm">去抽图</button></td></tr>
-                    <tr><td class="c"><input type="checkbox" checked /></td><td class="mono">r-2000472255</td><td>ENG</td><td>SCO</td><td class="clamp clamp-name">Alfie Whitmore</td><td class="c"><button class="thumb-btn"><img class="thumb" src="../app-icon.png" alt="" /></button></td><td class="c">2</td><td class="c">9</td><td class="c">0</td><td class="c"><button class="btn sm">去抽图</button></td></tr>
-                    <tr><td class="c"><input type="checkbox" /></td><td class="mono">r-2000472331</td><td>JPN</td><td>—</td><td class="clamp clamp-name">佐藤 蓮</td><td class="c"><button class="thumb-btn"><img class="thumb" src="../app-icon.png" alt="" /></button></td><td class="c">1</td><td class="c">1</td><td class="c">7</td><td class="c"><button class="btn sm">去抽图</button></td></tr>
-                    <tr><td class="c"><input type="checkbox" checked /></td><td class="mono">r-2000472488</td><td>NGA</td><td>ENG</td><td class="clamp clamp-name">Chidi Okonkwo</td><td class="c"><button class="thumb-btn"><img class="thumb" src="../app-icon.png" alt="" /></button></td><td class="c">4</td><td class="c">2</td><td class="c">10</td><td class="c"><button class="btn sm gen-send on">已选</button></td></tr>
-                    <tr><td class="c"><input type="checkbox" /></td><td class="mono">r-2000472617</td><td>KOR</td><td>—</td><td class="clamp clamp-name">김도윤</td><td class="c"><button class="thumb-btn"><img class="thumb" src="../app-icon.png" alt="" /></button></td><td class="c">1</td><td class="c">1</td><td class="c">7</td><td class="c"><button class="btn sm">去抽图</button></td></tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-            <div data-tabpane="snapshot" class="table-pane hidden">
-              <div class="empty">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
-                <p>点击「当前任务」中的「读取快照」，解析存档 XML 快照后在此预览映射列表。</p>
-              </div>
-            </div>
-          </div>
-        </section>
       </div>
     </div>
 
@@ -1446,12 +1496,12 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
 </div>
 
 <!-- ════════════════════════════════════════════════════════════
-     视图 B：设计系统（NGM DS 1.1，当前唯一权威稿）
+     视图 B：设计系统（NGM DS 1.2，当前唯一权威稿）
      ════════════════════════════════════════════════════════════ -->
 <div class="doc hidden" id="view-design">
  <div class="doc-inner">
-  <h1>设计系统 · NGM DS 1.1</h1>
-  <p class="lead">适用范围：Tauri 2 + Svelte 5（runes）桌面端（Windows / WebView2，构建目标 Chrome 105+）。唯一样式入口 <code>src-svelte/app.css</code>，图标集中管理于 <code>src-svelte/lib/ui/icons.ts</code>，三语文案单点在 <code>src-svelte/lib/text.ts</code>。本页为 NGM DS 的<strong>唯一权威稿</strong>：界面预览（视图 A 的三个工作台）与 <code>src-svelte</code> 当前实现保持同步。1.1 相对 1.0 的主要演进：五步 Stepper 改为<strong>三工作台 TopNav</strong>、新增 AI 生图工作台（配置条/设置卡/画幅帧/结果画廊/灯箱/队列坞）、结果区收敛为名单/快照二 Tab、表格行高令牌化（40px）并新增勾选与「去抽图」列。</p>
+  <h1>设计系统 · NGM DS 1.2</h1>
+  <p class="lead">适用范围：Tauri 2 + Svelte 5（runes）桌面端（Windows / WebView2，构建目标 Chrome 105+）。唯一样式入口 <code>src-svelte/app.css</code>，图标集中管理于 <code>src-svelte/lib/ui/icons.ts</code>，三语文案单点在 <code>src-svelte/lib/text.ts</code>。本页为 NGM DS 的<strong>唯一权威稿</strong>：界面预览（视图 A 的三个工作台）与 <code>src-svelte</code> 当前实现保持同步。1.1 相对 1.0：五步 Stepper 改为<strong>三工作台 TopNav</strong>、新增 AI 生图工作台、结果区收敛为名单/快照二 Tab。1.2 相对 1.1：布局从「左窄栏写 / 右弹性读」改为<strong>顶行双卡 + 全宽名单卡</strong>，名单卡成为两工作台<strong>单实例复用</strong>；表格行高 40 → <strong>38px</strong>、dense 列集取消、拓展列默认展开并按档持久化；TopNav 状态点扩为<strong>四态</strong>；侧栏新增全局配置区；帮助从应用内浮层改为<strong>独立窗口</strong>。</p>
   <div class="toc"><a href="#d-language">设计语言</a><a href="#d-tokens">设计令牌</a><a href="#d-layout">布局骨架</a><a href="#d-type-rules">排版规范</a><a href="#d-components">组件库</a><a href="#d-theme">主题与语言</a><a href="#d-interaction">交互模式</a><a href="#d-engineering">工程约定</a></div>
 
   <h2 id="d-language"><span class="no">1</span>设计语言</h2>
@@ -1537,8 +1587,8 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
   <h3>2.3 间距尺度（4px 基准，只允许整档；1–3px 微间距保留字面量）</h3>
   <p><code>--sp-1</code> 4 · <code>--sp-2</code> 6 · <code>--sp-3</code> 8 · <code>--sp-4</code> 10 · <code>--sp-5</code> 12 · <code>--sp-6</code> 16 · <code>--sp-7</code> 20 · <code>--sp-8</code> 24 · <code>--sp-9</code> 32</p>
   <ul>
-    <li>卡片内边距 <code>var(--sp-5) var(--sp-6)</code>（12/16）；主内容区 padding <code>8px 16px</code>、卡片纵向 gap 8px。</li>
-    <li>AI 台左右分栏 gap 12（<code>--sp-5</code>）；替换台读写分栏 gap 10（<code>--sp-4</code>）。</li>
+    <li>卡片内边距 <code>var(--sp-4) var(--sp-6)</code>（10/16）；卡内 <code>display:flex;flex-direction:column;gap:2px</code>，直接子项统一 <code>margin:2px</code>，纵向节奏不再靠各组件各写外边距。</li>
+    <li>主内容区 padding <code>8px 16px</code>、卡片纵向 gap 8px；替换台顶行双卡 gap 10（<code>--sp-4</code>）；AI 台左右分栏 gap 12（<code>--sp-5</code>）。</li>
   </ul>
 
   <h3>2.4 圆角与胶囊族</h3>
@@ -1555,8 +1605,11 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
   <h3>2.5 控件高度与组件尺寸</h3>
   <ul>
     <li>常规控件 30px（<code>--control-h</code>）；紧凑 26px（<code>--control-h-sm</code>，分页器）；嵌入式迷你 24px（<code>--control-h-xs</code>，Key 框内提交钮、行内链接钮）。<code>.btn</code> 与 <code>.btn.sm</code> 等高（sm 只收横向内边距与字号）。</li>
-    <li>表格行高 <code>--table-row-h:40px</code>（表头同高，两处预览表共用）：每页行数 = <code>floor(.table-scroll 实测高 / 40) − 1</code>，由 <code>pagedResource.#measure</code> ResizeObserver 推导，无行数常量。存档台下限 8 行、替换台 dense 下限 3 行。</li>
-    <li>滚动条厚度 <code>--scrollbar-size:10px</code>；队列缩略图 <code>--thumb-queue-size:118px</code>；角标 <code>--badge-size:16px</code> / <code>--badge-fs:10.5px</code>。</li>
+    <li>表格行高 <code>--table-row-h:38px</code>、表头 <code>--table-head-h:38px</code>（两表共用）：每页行数 = <code>floor((.table-scroll 实测高 − --table-head-h) / --table-row-h)</code>，由 <code>pagedResource.#measure</code> ResizeObserver 推导，两份高度值都现读 CSS 变量，JS 不维护固定区减法常数。</li>
+    <li><strong>任务区高度契约</strong> <code>--task-min-h:290px</code>：当前任务卡与替换台顶行双卡共用同一下限，两个工作台的上层高度因此相等，下层名单卡才分到相同剩余高度。</li>
+    <li><strong>状态区定高</strong> <code>--setup-status-h:26px</code>：无组引导 / 扫描失败 / 完整性结论都落在这条区内（单行省略、悬停看全文），提示出现或消失都不改变当前任务卡总高。</li>
+    <li><strong>名单卡最小高度</strong> <code>--roster-min-h = --roster-chrome-h + 表头 + 7 行 + 8px ≈ 417px</code>：卡内固定开销（内边距 / Tab / 工具条 / 常驻横滚条）算成 <code>--roster-chrome-h</code>（105px），8px 余量吸收亚像素舍入，保证稳定算出 7 行；空间富余时卡片仍被 flex 拉高，不是固定高。</li>
+    <li>滚动条厚度 <code>--scrollbar-size:10px</code>（纵横同值、常驻占位）；队列缩略图 <code>--thumb-queue-size:118px</code>；角标 <code>--badge-size:16px</code> / <code>--badge-fs:10.5px</code>。</li>
   </ul>
 
   <h3>2.6 阴影与层级（elevation）</h3>
@@ -1599,32 +1652,35 @@ button:focus-visible,.link:focus-visible,.chip:focus-visible,.wb:focus-visible{o
   <h3>2.10 响应式断点（桌面窗口，无移动端适配）</h3>
   <table>
     <tr><th>断点</th><th>行为</th></tr>
-    <tr><td>≥1280（基准）</td><td>侧栏 248；三工作台全宽布局；AI 台 340/弹性两栏；替换台 320/弹性两栏</td></tr>
+    <tr><td>≥1280（基准）</td><td>侧栏 248；三工作台全宽布局；AI 台 340/弹性两栏；替换台顶行双卡 1fr : 2fr</td></tr>
     <tr><td>≤1180</td><td>侧栏 224；侧栏脚注收字号</td></tr>
-    <tr><td>≤1100</td><td><strong>替换台</strong>读写分栏退化为上下堆叠（写在上、读在下）</td></tr>
+    <tr><td>≤1100</td><td><strong>替换台</strong>顶行双卡上下堆叠（批量在上、单人在下），名单卡仍在最下方</td></tr>
     <tr><td>≤1024</td><td>侧栏 212；<strong>AI 台</strong>左右栏改 flex 上下堆叠（避免定高 grid 内 flex:1 子项塌 0）；主题钮收成纯图标；TopNav 连接线收 20px</td></tr>
-    <tr><td>≤900</td><td>侧栏 200；内容 padding 收 12；替换面板模式/选项行纵向堆叠</td></tr>
-    <tr><td>≤560</td><td>AI 设置卡画幅帧横置、参数下移（容器内断点，非视口）</td></tr>
+    <tr><td>≤900</td><td>侧栏 200；内容 padding 收 12；替换执行卡（容器 ≤360）标签与控件纵向堆叠、分段占满整行</td></tr>
+    <tr><td>≤560</td><td>AI 设置卡画幅帧横置、参数下移（容器内断点，非视口）；单人替换卡同样按容器 ≤360 纵堆</td></tr>
     <tr><td>硬下限</td><td>窗口 minWidth 860（<code>lib.rs</code> 编程式建窗 1280×800 / min 860×600）；低于此宽仅保证无横向滚动、不重叠</td></tr>
   </table>
-  <p>宽表（拓展列展开最多 20 列）始终由 <code>.table-scroll</code> 内部横向滚动吸收；替换台 dense 默认 10 列在 ≈670px 窄栏不横滚。</p>
+  <p>宽表（拓展列展开 20 列）始终由 <code>.table-scroll</code> 内部横向滚动吸收，卡片自身不撑破网格；名单卡两工作台共用同一列集，窄窗口下同样只做容器内横滚。</p>
 
   <h2 id="d-layout"><span class="no">3</span>布局骨架</h2>
 <pre>┌──────────┬──────────────────────────────────────┐
 │ Sidebar  │ TopNavCard（三工作台 chip + 作用域回显）│
 │ 248px    ├──────────────────────────────────────┤
 │ surface  │ Content (padding 8/16, gap 8)         │
-│          │  ① archive: SetupCard + 名单/快照卡    │
-│          │  ② replace: wb-split 320写 | 弹性读   │
-│          │  ③ ai: conn-bar + 340|1 两栏          │
+│          │  ① archive: 当前任务卡(290) + 名单卡   │
+│          │  ② replace: 顶行双卡 1:2 (≥290) + 名单卡│
+│          │  ③ ai: conn-bar + 340 | 1 两栏        │
 ├──────────┴──────────────────────────────────────┤
 │ StatusBar 32px（grid-column 2）                  │
 └──────────────────────────────────────────────────┘
-LogDrawer（左滑）/ Modal / HelpPanel / Lightbox / Popover 浮于布局外</pre>
+名单卡：两工作台单实例（DOM 在同一位置，切台不重建）
+LogDrawer（左滑）/ Modal / Lightbox / Popover 浮于布局外
+HelpWindow：独立 OS 窗口（可拖到主窗口外，不参与本布局）</pre>
   <ul>
     <li>根布局：<code>grid-template-columns:248px minmax(0,1fr); grid-template-rows:1fr auto; height:100vh</code>；主列必须 <code>minmax(0,1fr)</code>，宽度约束链（content/card/card-body/table-pane/table-scroll 全补 <code>min-width:0</code>）保证宽表首次挂载不撑破网格。</li>
-    <li>TopNav 的<strong>当前台</strong>（chip 高亮，可自由跳转）与<strong>该做哪一步</strong>（连接线点亮 + 状态点 ok/warn/idle，派生）各表达一件事；状态点绝不禁用 chip。③ chip 挂队列待跑+在跑数角标，右回显始终是<strong>激活档</strong>作用域（档名 · 组短名）。</li>
-    <li>替换台 <code>.wb-split</code>：左 320 <code>.wb-write</code>（ReplacePanel + PlayerViewer 同栏，栏内滚动），右弹性读（dense 名单/快照）；&lt;1100 堆叠。</li>
+    <li>TopNav 的<strong>当前台</strong>（chip 高亮，可自由跳转）与<strong>该做哪一步</strong>（连接线点亮 + 四态状态点 normal/running/blocked/failed，派生自 <code>stores/status.svelte.ts</code>）各表达一件事；状态点绝不禁用 chip。③ chip 挂队列待跑+在跑数角标，右回显始终是<strong>激活档</strong>作用域（档名 · 组短名）。</li>
+    <li>替换台 <code>.wb-write</code>：顶行 grid <code>1fr 2fr</code> 并排「替换执行卡 + 单人替换卡」，行高由 <code>--task-min-h:290</code> 兜底；名单卡作为 <code>.content</code> 的直接子项吃剩余高度（<code>flex:1</code>），&lt;1100 双卡上下堆叠。</li>
+    <li><strong>名单卡单实例</strong>：<code>RosterSnapshotTabs</code> 只在 <code>ui.workbench !== 'ai'</code> 时渲染一份，存档台↔替换台切换不销毁重建——名单流不重拉、页码/搜索/排序/滚动现场原样保留；列集两工作台完全一致，无工作台特例。</li>
     <li>AI 台：全宽 <code>.conn-bar</code> 配置条 + <code>.wb-grid</code>（左 minmax(300px,340px)：SourcePlayerCard + QueueDock；右弹性：GenSettingsCard + sticky CTA + ResultGallery）；页面层统一滚动。</li>
   </ul>
 
@@ -1634,12 +1690,12 @@ LogDrawer（左滑）/ Modal / HelpPanel / Lightbox / Popover 浮于布局外</p
       <li>中文文案后接西文/数字留半角空格，由 <code>text.ts</code> 三语字典统一保证；zh-CN / zh-TW / en 结构同构。</li>
       <li>卡片标题、Tab 用 15px/600；品牌名 / 球员姓名才用 700。</li>
       <li>路径、UID、文件名、日志、尺寸、Seed、页码、队列计数一律等宽体；长路径在只读输入框中钉尾。</li>
-      <li>省略号只用于：侧栏组名、球员姓名、状态栏日志预览、队列副行/详情、dense 姓名列（全文经 use:tip 悬停提示）；<strong>按钮文字不允许截断</strong>。</li>
+      <li>省略号只用于：侧栏组名、球员姓名、状态栏日志预览、队列副行/详情、名单姓名列（全文经 use:tip 悬停提示）；<strong>按钮文字不允许截断</strong>。</li>
     </ul>
   </div>
 
   <h2 id="d-components"><span class="no">5</span>组件库规范</h2>
-  <p>全局类位于 <code>app.css</code>，组件一文件一个并按业务域分组于 <code>src-svelte/lib/components/</code>：<code>layout/</code>（Sidebar、TopNav、StatusBar、LogDrawer）、<code>setup/</code>（SetupCard、RuleEditor、NationalityEditor）、<code>replace/</code>（ReplacePanel、PlayerViewer）、<code>results/</code>（RosterSnapshotTabs、PlayersTable、SnapshotPreview、TablePager）、<code>imageai/</code>（ImageAiPanel、ConnectionBar 内联、GenSettingsCard、SourcePlayerCard、ResultGallery、QueueDock、ProviderDialog、TemplateDialog、NumberStepper）、<code>help/</code>（HelpPanel）、<code>shared/</code>（AvatarThumb、AvatarPopover）。支撑模块：<code>services/</code>（api、images）、<code>ui/</code>（actions、icons、dialog、Icon、pagedResource、generatedImageSave）；横切件 <code>types.ts / text.ts / rules.ts / help.ts / avatarBlobs.svelte.ts</code> 在 lib 根。</p>
+  <p>全局类位于 <code>app.css</code>，组件一文件一个并按业务域分组于 <code>src-svelte/lib/components/</code>：<code>layout/</code>（Sidebar、TopNav、StatusBar、LogDrawer）、<code>setup/</code>（SetupCard、RuleEditor、NationalityEditor）、<code>replace/</code>（ReplacePanel、PlayerViewer）、<code>results/</code>（RosterSnapshotTabs、PlayersTable、SnapshotPreview、TablePager）、<code>imageai/</code>（ImageAiPanel、ConnectionBar 内联、GenSettingsCard、SourcePlayerCard、ResultGallery、QueueDock、ProviderDialog、TemplateDialog、NumberStepper）、<code>help/</code>（HelpWindow、HelpPanelBody）、<code>shared/</code>（AvatarThumb、AvatarPopover）。支撑模块：<code>services/</code>（api、images）、<code>ui/</code>（actions、icons、dialog、Icon、pagedResource、generatedImageSave）；横切件 <code>types.ts / text.ts / rules.ts / help.ts / avatarBlobs.svelte.ts</code> 在 lib 根。</p>
 
   <h3>5.1 Button</h3>
   <table>
@@ -1681,27 +1737,28 @@ LogDrawer（左滑）/ Modal / HelpPanel / Lightbox / Popover 浮于布局外</p
     <span class="pill q-status queued" style="color:var(--text-2);background:var(--bg-raised)">排队中</span>
   </div>
   <ul>
-    <li><strong>SegControl（<code>.seg3</code>）</strong>：inset 轨道；选中段 accent-soft + accent-line 描边 + 600 字。</li>
-    <li><strong>Tabs（<code>.seg-tabs</code>）</strong>：3px 绿条前缀 + 15px/600 + 2px 下划线；结果区<strong>两个</strong>页签（名单预览 / 快照预览），选择存 <code>appStore.rtfPreview</code>，存档台与替换台共享；表内视图态（页码/搜索/排序/筛选/拓展列）组件本地、卸载复位。</li>
-    <li><strong>TopNav chip（<code>.wb</code>）</strong>：序号圆 22px + 文案 + 就绪点；当前台 accent-soft + accent 边；连接线前序全绿才点亮；③ 挂 <code>.wb-badge</code>。</li>
+    <li><strong>SegControl（<code>.seg3</code>）</strong>：inset 轨道；选中段 accent-soft + accent-line 描边 + 600 字。同一几何复用于替换模式（保留/覆写/生成）与名单来源（RTF / FM24 存档 / 运行中游戏），后者切换只改「当前文件」输入，不自动扫描。</li>
+    <li><strong>Tabs（<code>.seg-tabs</code>）</strong>：3px 绿条前缀 + 15px/600 + 2px 下划线；结果区<strong>两个</strong>页签（名单预览 / 快照预览），选择存 <code>appStore.rtfPreview</code>；名单卡单实例，两工作台共享同一份页码/搜索/排序/拓展列/滚动位置（<code>appStore.rosterViewState</code>），切台不回初始。</li>
+    <li><strong>TopNav chip（<code>.wb</code>）</strong>：序号圆 22px + 文案 + <strong>四态状态点</strong>（normal 绿 / running 青 / blocked 琥珀 / failed 红，几何不变只换色，语义在 use:tip 里）；当前台 accent-soft + accent 边；连接线前序全绿才点亮；③ 挂 <code>.wb-badge</code>。</li>
   </ul>
 
   <h3>5.4 Card / Empty</h3>
   <ul>
     <li><code>.card</code> 与 <code>.pcard</code> 同一几何契约：surface + hairline + radius-lg + shadow-1，padding 12/16；标题 <code>.card-title</code> / <code>.pcard-h</code> 前置 3×15 绿条、15px/600。</li>
-    <li><code>.card.grow / .pcard.grow</code>：<code>flex:1;min-height:220px</code>；<code>.card-body{flex:1;min-height:0;overflow:auto}</code>。</li>
+    <li><code>.card.grow</code>：<code>flex:1;min-height:var(--roster-min-h)</code>（≈417，容 7 行）；<code>.pcard.grow</code>：<code>flex:1;min-height:220px</code>；两者都 <code>display:flex;flex-direction:column</code>，<code>.card-body{flex:1;min-height:0;overflow:auto}</code>。</li>
     <li><code>.empty</code>：虚线 hairline-2 + inset 底 + 28px 图标 + 引导文案（说明做什么动作能出数据）；名单/快照/画廊/队列共用同一原语。</li>
   </ul>
 
   <h3>5.5 数据展示</h3>
   <table>
     <tr><th>组件 / 类</th><th>规范</th></tr>
-    <tr><td><code>table.grid</code></td><td>单元 13px、表头 12px/600；行高由 <code>--table-row-h</code>(40px) 固化、纵向 padding 归零；隔行 zebra、悬停 raised；表头 sticky</td></tr>
-    <tr><td>列集</td><td>勾选列（全选 indeterminate）→ UID（带「（N 条）」+ 排序 chevron）→ 国籍/第二国籍/姓名（可排）→ 头像 → 发长/发色/种族 → 拓展列（肤色/随机人/性别/年龄/身高/俱乐部/所在地或偏好工作/能力/潜力/R.C.A）→ 末列「去抽图」。dense 默认恒显 10 列，「拓展列」开关补齐</td></tr>
-    <tr><td>工具条</td><td>搜索（UID/姓名/国籍/俱乐部）→「加入队列（N）」（仅按当前页勾选计数）→ 随机人筛选（仅拓展名单）→ dense 拓展列开关 → TablePager 贴右；自然换行不预设排数</td></tr>
-    <tr><td>TablePager</td><td>紧凑 26px；chevron + 第 X/Y 页 + 细分隔线 + 前往[输入]页[跳转]（回车等价、夹取）；0 基页码</td></tr>
+    <tr><td><code>table.grid</code></td><td>单元 13px、表头 12px/600；行高由 <code>--table-row-h</code>(38px)、表头由 <code>--table-head-h</code>(38px) 固化、纵向 padding 归零；隔行 zebra、悬停 raised；表头 sticky</td></tr>
+    <tr><td>列集</td><td>勾选列（全选 indeterminate）→ UID（带「（N 条）」+ 排序 chevron）→ 国籍/第二国籍/姓名（可排）→ 头像 → 发长/发色/种族 → 拓展列（肤色/随机人/性别/年龄/身高/俱乐部/所在地或偏好工作/能力/潜力/R.C.A）→ 末列「去抽图」，共 20 列；<strong>两工作台同一列集、拓展列默认展开</strong>，dense 精简列集已取消</td></tr>
+    <tr><td>工具条</td><td>搜索（UID/姓名/国籍/俱乐部）→「加入队列（N）」（仅按当前页勾选计数）→ 随机人筛选（仅拓展名单）→ 拓展列开关（两工作台都显示，状态入 <code>rosterViewState.extCols</code>）→ TablePager 贴右；自然换行不预设排数</td></tr>
+    <tr><td>视图态持久化</td><td>页码/搜索/排序/筛选/拓展列/纵向滚动位置全部落 <code>appStore.rosterViewState</code>：名单卡单实例 + 切台不重建，回到名单即原现场；换档换组仍按 <code>rosterVersion</code> 重取数据</td></tr>
+    <tr><td>TablePager</td><td>紧凑 26px；chevron + 第 X/Y 页 + 细分隔线 + 前往[输入]页[跳转]（回车等价、夹取）；0 基页码；流式载入中点了排序时，表上方给一行「已记下排序意图，载入后生效」的提示（<code>.sort-pending</code>）</td></tr>
     <tr><td>AvatarThumb</td><td>30px 缩略图（≤60px 宽、3px 圆角），悬停/聚焦弹 AvatarPopover 大图；无图 <code>.thumb-ph</code> 占位同高防行数抖动；blob 按页加载回收</td></tr>
-    <tr><td>胶囊族</td><td><code>.pill.ok/.warn</code>、<code>.tag-yes/.tag-no</code>、<code>.meta</code>（球员信息，pill 形，accent/mono 变体）、队列 <code>.q-status</code> 四态</td></tr>
+    <tr><td>胶囊族</td><td><code>.pill.ok/.warn</code>、<code>.tag-yes/.tag-no</code>、<code>.meta</code>（球员信息，pill 形，accent/mono/<strong>bold</strong> 变体）、队列 <code>.q-status</code> 四态</td></tr>
   </table>
 
   <h3>5.6 AI 生图台组件</h3>
@@ -1709,12 +1766,13 @@ LogDrawer（左滑）/ Modal / HelpPanel / Lightbox / Popover 浮于布局外</p
     <tr><th>组件</th><th>规范</th></tr>
     <tr><td>ConnectionBar</td><td>全宽单行卡：服务商 / 模型 / API Key（password + 框内 24px 提交钮，Key 仅会话内存不落盘）+ 就绪状态灯（<code>.cb-status.ok/.warn</code>，点它聚焦 Key 框；本地 ComfyUI 免 Key）+ 服务商设置</td></tr>
     <tr><td>SourcePlayerCard</td><td>左栏「球员源 · 单人」：30px 头像 + 15px 姓名 + 等宽 UID + 信息胶囊（不含随机人/RCA）+ 满宽主钮；无名单时引导「去存档资料台」；支持台内 UID 查询与清除</td></tr>
-    <tr><td>GenSettingsCard</td><td>模板栏（无内框 select 容器，focus-within 环）→ 提示词 textarea（4 行，数据源模式右下浮「重掷」胶囊，超限红边 + 计数）→ 负向词折叠条（能力位声明才渲染）→ 调用方式（仅异步模型）→ <strong>画幅区</strong>：左 120px stage 舞台内实时比例帧（实线=标准比例/虚线=自定义/红=违规，角标 ×n，下方等宽尺寸），右参数流（比例/宽×高/张数 NumberStepper/Seed/步数/引导系数/质量分段/水印/改写模式/思考模式/智能改写，全部 label 与控件同行，按模型 capabilities 显隐）</td></tr>
+    <tr><td>GenSettingsCard</td><td>模板栏（无内框 select 容器，focus-within 环）→ 提示词 textarea（4 行，数据源模式右下浮「重掷」胶囊，超限红边 + 计数）→ 负向词折叠条（能力位声明才渲染）→ 调用方式（仅异步模型）→ <strong>画幅区</strong>：左 120px stage 舞台内实时比例帧（实线=标准比例/虚线=自定义/红=违规，角标 ×n，下方等宽尺寸），右参数流（比例/宽×高/张数 NumberStepper/Seed/步数/引导系数/质量下拉/水印/改写模式/思考模式/智能改写，全部 label 与控件同行，按模型 capabilities 显隐）</td></tr>
     <tr><td>CTA</td><td>sticky 贴底满宽 primary；生成中转圈（<code>.cta-spin</code>，白轨 + contrast 顶色）+ 秒数；禁用三条件：生成中 / 尺寸违规 / 提示词超长</td></tr>
     <tr><td>内联错误条</td><td><code>.inline-alert</code> 红软底 + 结构化错误标题/正文（省略号 + use:tip 全文）+ 就地重试 + 关闭</td></tr>
-    <tr><td>ResultGallery</td><td>空态 / 骨架（按 n 出等比微光卡）/ <code>auto-fill minmax(200px,1fr)</code> 网格三态；图卡 = 真实比例框（inset 底、contain）+ 等宽尺寸/Seed + 保存 / 保存并替换 / 同参重生 / 放大 / 移除；持久记录图被清理显示占位卡</td></tr>
+    <tr><td>ResultGallery</td><td>空态 / 骨架（按 n 出等比微光卡）/ <code>auto-fill minmax(200px,1fr)</code> 网格三态；图卡 = 真实比例框（inset 底、contain）+ 等宽尺寸/Seed + 保存 / 保存并替换 / 同参重生 / 放大 / 移除；<strong>取图懒加载</strong>（IntersectionObserver，rootMargin 240px，进入可见区才读字节）；持久记录图被清理显示占位卡</td></tr>
+    <tr><td>保存并替换弹窗</td><td>写入目标在点开瞬间冻结：显示<strong>作用域三件套</strong>（档 / 组 / UID，等宽三列、单行省略、悬停看全）+ 本次生效的<strong>备份开关</strong>（初值取替换执行的全局开关，可当场改）+ 可编辑相对路径；提交中双钮禁用防重复；后端在写锁内比对档/组，不一致直接拒绝</td></tr>
     <tr><td>Lightbox</td><td><code>--scrim</code> 遮罩 + 84vw/88vh  contain 图；关闭钮用媒体浮层令牌（半透黑底白字，两主题同值）；Esc / 点遮罩关闭，<code>role=dialog aria-modal</code></td></tr>
-    <tr><td>QueueDock</td><td>左栏常驻卡（空队列也显示空态）：2×2 工具钮（启动生成/取消/查看单人/移除选中）+ 进度行（<code>role=progressbar</code>）+ 条目列表（勾选 + 姓名/UID·年龄·所在地 + 30px 头像 + 四态胶囊 + 运行阶段；成功显张数与「查看图片」展开 118px 缩略图，失败显原因+类别建议+重试本条，<code>attempts&gt;1</code> 挂「已重试 N 次」）+ 底部全选与「共 N 条」</td></tr>
+    <tr><td>QueueDock</td><td>左栏常驻卡（空队列也显示空态）：2×2 工具钮（启动生成/取消/查看单人/移除选中）+ 进度行（<code>role=progressbar</code>）+ 条目列表（勾选 + 姓名/UID·年龄·所在地 + 30px 头像 + 四态胶囊 + 运行阶段；成功显张数与「查看图片」展开 118px 缩略图，单张读失败改显同尺寸占位不塌行高；失败显原因+类别建议+重试本条，<code>attempts&gt;1</code> 挂「已重试 N 次」）+ 底部全选与「共 N 条」</td></tr>
     <tr><td>NumberStepper</td><td>30px 高 [−] 数值 [+]，到界硬禁用；宽 112px 锁死；单图模型改渲染静态说明</td></tr>
   </table>
 
@@ -1725,15 +1783,16 @@ LogDrawer（左滑）/ Modal / HelpPanel / Lightbox / Popover 浮于布局外</p
     <tr><td>Drawer</td><td><code>.drawer-backdrop</code> + 左侧 560px（82vw）；slide 180ms；窗口级 Esc；工具条 = 标题 + 「仅该级别」switch + 级别 select + 打开日志文件 + 清空显示；<code>virtua</code> 虚拟列表，等宽 11.5px/1.75</td></tr>
     <tr><td>Popover</td><td>AvatarPopover：悬停 160ms 延迟关闭、点击钉住、Esc/点外部关；大图 blob 独立于缩略图</td></tr>
     <tr><td>Tooltip / 确认框</td><td>悬停提示一律 <code>use:tip</code> + <code>.tip</code> 富提示（虚线描边、≤320px、fixed 落位、<code>--tip-z:9000</code> 高于一切弹层、pointer-events:none，见 §2.8），不用原生 <code>title</code>；确认/报错一律 Tauri 原生 ask/message/confirm，不做皮肤化</td></tr>
+    <tr><td>HelpWindow</td><td><strong>不是浮层</strong>：帮助文档是独立 OS 窗口（<code>WebviewWindow</code>，label <code>help</code>），可拖到主窗口外、跨显示器摆放；已存在则聚焦并用事件切页签（保留滚动位置），不重建；主窗口关闭时一并关闭，避免进程驻留</td></tr>
   </table>
 
   <h3>5.8 应用框架组件</h3>
   <ul>
-    <li><strong>Sidebar</strong>：surface + shadow-side；品牌区 logo 38px/xl 环；存档区含「新建」内联输入行（本稿未展开）、下拉浏览态与「激活/删除 danger-solid」两按钮；组项 current 软底+左竖条；底栏 首页/教程/FAQ + <code>details</code> 语言上弹菜单（当前语言 accent 加粗）。</li>
+    <li><strong>Sidebar</strong>：surface + shadow-side；品牌区 logo 38px/xl 环；存档区标题右侧改为<strong>文本小按钮「新建 Profile」</strong>（<code>.btn.sm</code>，No Profile 空态升为 primary CTA），含内联输入行、下拉浏览态与「激活/删除 danger-solid」两按钮；组区标题右侧「关联目录」同为文本按钮，组项标 RTF / FM 两枚来源圆点，删除改为<strong>竖排「删除」贴组项右缘</strong>（悬停红软底，不占横向空间）；新增<strong>全局配置区</strong>（规则配置 / 国籍对照表，两枚纵排小按钮，与 profile 无关）；底栏 首页/教程/FAQ + <code>details</code> 语言上弹菜单（当前语言 accent 加粗）。</li>
     <li><strong>TopNav</strong>：见 §5.3；取代旧版五步 Stepper。</li>
     <li><strong>StatusBar</strong>：32px；状态点（忙碌琥珀呼吸）+ 状态文字 + mini 5px 进度 + <code>n/total · pct</code>（total=0 只显百分比）+ 末行日志省略 + 描边胶囊「日志」钮（红错误徽章）；替换与轻量任务两条进度通道，跑完 100% 停留 20s。</li>
     <li><strong>LogDrawer</strong>：见 §5.7。</li>
-    <li><strong>HelpPanel</strong>：内置文档浮层（<code>modal-overlay</code> + <code>.modal.help-modal</code>，与 LogDrawer 同置主布局外）；侧栏底栏「教程/FAQ」写入 <code>ui.helpTab</code> 打开，seg3 页签切换两页；左栏章节导航 + 右栏滚动正文（rAF 滚动监听高亮当前章节），顶部全文搜索（Ctrl/Cmd+F 聚焦、命中词 <code>&lt;mark&gt;</code> 高亮）；Esc/点遮罩关闭；内容来自 <code>lib/help.ts</code> 三语条目，随版本统一维护。</li>
+    <li><strong>HelpWindow</strong>：独立窗口（<code>components/help/HelpWindow.svelte</code> + <code>HelpPanelBody.svelte</code>）：seg3 页签切换教程/FAQ，左栏章节导航 + 右栏滚动正文（rAF 滚动监听高亮当前章节），顶部全文搜索（Ctrl/Cmd+F 聚焦、命中词 <code>&lt;mark&gt;</code> 高亮）；侧栏底栏「教程/FAQ」经 <code>openHelpWindow(tab)</code> 打开或聚焦，已有窗口只切页签不重建；Esc 关窗；内容来自 <code>lib/help.ts</code> 三语条目，随版本统一维护。另：Vite 以 <code>?panel=help</code> 单页承载同一份正文，浏览器调试可直接开。</li>
   </ul>
 
   <h3>5.9 图标</h3>
@@ -1742,6 +1801,16 @@ LogDrawer（左滑）/ Modal / HelpPanel / Lightbox / Popover 浮于布局外</p
     <li>现有集：plus、x、folder、file、gear、search、play、check、chevronLeft/Right/Up/Down、moon、sun、image、download、refresh、dice、zoom、alert。</li>
     <li>尺寸档：12（icon-btn）/ 13–15（按钮、输入前缀）/ 28（空态）。</li>
   </ul>
+
+  <h3>5.10 当前任务卡 / 单人替换卡（1.2 重构）</h3>
+  <table>
+    <tr><th>区块</th><th>规范</th></tr>
+    <tr><td>当前任务卡（SetupCard）</td><td>5 条路径行：① 头像包目录（检查完整性 / 扫描头像）→ ② 头像包 live config.xml（读取快照 / 打开文件）→ ③ 名单来源 seg3 + 当前文件（选择 / 扫描，随来源切换；运行中游戏无路径，只留「读取游戏」）→ ④ 存档 config.xml（同一组按钮）→ ⑤ 状态区。标签列 132px 右对齐、按钮列 96px 定宽；③ 行顶部一条 hairline 分隔；卡高由 <code>--task-min-h:290</code> 兜底</td></tr>
+    <tr><td>两行 config.xml</td><td>「头像包 live 映射」与「存档快照副本」是两份不同文件，标签必须区分；两行共用同一个 <code>xmlRow</code> snippet（按钮只认当行输入框里的路径），不再各写一套处理函数</td></tr>
+    <tr><td>状态区</td><td>高度锁死 <code>--setup-status-h:26px</code>；优先级 扫描失败 &gt; 无组引导 &gt; 完整性结论（complete / fixable / unknown）；单行省略 + use:tip 全文，任何一条出现都不改变卡高</td></tr>
+    <tr><td>单人替换卡（PlayerViewer）</td><td>grid <code>150px minmax(0,1fr)</code> / 三行 <code>auto 150px auto</code>，areas = search·controls / face·side / actions；搜索框与头像同列等宽，搜索钮 + 上一页·计数·下一页同排；属性胶囊单池（UID 等宽排首、姓名加粗次之）；动作四钮等分整行（选头像 / 指定替换 / 重掷替换 / 送生图），选图路径改由按钮悬停提示回显；容器 ≤360 纵堆</td></tr>
+    <tr><td>写盘冻结</td><td>点击替换的瞬间取定 uid + 档 + 组，之后不再读实时预览态；写盘期间搜索/上一条/下一条/选图全部锁死，成功提示、刷新与写入目标三处只认同一份冻结值</td></tr>
+  </table>
 
   <h2 id="d-theme"><span class="no">6</span>主题与语言</h2>
   <div class="doc-card">
@@ -1770,7 +1839,9 @@ LogDrawer（左滑）/ Modal / HelpPanel / Lightbox / Popover 浮于布局外</p
   <h3>7.3 性能约束</h3>
   <ul>
     <li>大 RTF 解析、映射、生成队列在 Rust 侧；前端分页（行数 ResizeObserver 自适应）、图片按页 blob 加载并回收；日志与大列表 virtua 虚拟滚动。</li>
-    <li>队列快照节流刷新（≈120ms）；条目 uid 集合不变时跳过头像重载；宽度变化只动 transform/opacity/颜色类属性。</li>
+    <li><strong>名单卡单实例</strong>：两个工作台共用一份表格组件，切台只切显隐，不重拉名单流、不重建十几万个行对象；页码/搜索/排序/拓展列/滚动位置存 <code>rosterViewState</code>。</li>
+    <li>名单读取按 8192 行分块流式到达，每块落地即追加渲染（渐进首屏 ≈190ms 量级），末块到达后一次性收口；搜索/排序在本地整份数据上做，不打后端。</li>
+    <li>队列快照节流刷新（≈120ms）；条目 uid 集合不变时跳过头像重载；宽度变化只动 transform/opacity/颜色类属性；画廊取图按 IntersectionObserver 懒加载。</li>
   </ul>
 
   <h2 id="d-engineering"><span class="no">8</span>实现约定（工程）</h2>
@@ -1784,7 +1855,7 @@ LogDrawer（左滑）/ Modal / HelpPanel / Lightbox / Popover 浮于布局外</p
     </ol>
   </div>
 
-  <div class="doc-footer"><span>FM24 NewGen Panel · NGM DS 1.1 设计系统</span><span>所有消费样式必须走令牌，禁止硬编码色值</span></div>
+  <div class="doc-footer"><span>FM24 NewGen Panel · NGM DS 1.2 设计系统</span><span>所有消费样式必须走令牌，禁止硬编码色值</span></div>
  </div>
 </div>
 
@@ -1794,8 +1865,8 @@ LogDrawer（左滑）/ Modal / HelpPanel / Lightbox / Popover 浮于布局外</p
 <div class="doc hidden" id="view-roadmap">
  <div class="doc-inner">
   <h1>改造与实施路径（已落地）</h1>
-  <p class="lead">本页是 NGM DS 的落地记录：B0–B4 完成 v2 视觉重排，<strong>B5 完成三工作台改造与 AI 生图全链路</strong>，均已实施并通过验收（最近一次复验 2026-11-07）。业务流与 Rust/IPC 契约在既有批次内零破坏；B5 为新增工作台与新增 Rust 模块，不动替换流水线。</p>
-  <div class="callout info"><span class="ic">✓</span><p><strong>当前状态（2026-11-07）</strong>：<code>svelte-check</code> 0 error / 0 warning；vitest <strong>98/98</strong> 通过（8 个测试文件：services/api、stores/app×2、stores/log、stores/imageai、ui/pagedResource、rules、help）；<code>vite build</code> 成功（181 模块，CSS 93.29KB）。</p></div>
+  <p class="lead">本页是 NGM DS 的落地记录：B0–B4 完成 v2 视觉重排，<strong>B5 完成三工作台改造与 AI 生图全链路</strong>，B5+ 补齐帮助窗口与配置编辑，<strong>B6 完成布局/密度重构</strong>（顶行双卡 + 全宽名单卡 + 单实例复用），均已实施并通过验收（最近一次复验 2026-12-04）。业务流与 Rust/IPC 契约在既有批次内零破坏。</p>
+  <div class="callout info"><span class="ic">✓</span><p><strong>当前状态（2026-12-04 实测）</strong>：<code>svelte-check</code> 0 error / 0 warning；vitest <strong>152/152</strong> 通过（11 个测试文件：api 9、app 20+3+1+9、log 2+10、imageai 71、pagedResource 12、rules 11、help 4）；<code>vite build</code> 成功（CSS 93.50KB / gzip 15.85KB，JS 512.64KB / gzip 165.08KB）。</p></div>
   <div class="toc"><a href="#r-guard">硬约束</a><a href="#r-batches">批次</a><a href="#r-files">文件对照</a><a href="#r-gate">质量门</a><a href="#r-scope">范围边界</a></div>
 
   <h2 id="r-guard"><span class="no">0</span>实施硬约束（不可突破）</h2>
@@ -1820,7 +1891,7 @@ LogDrawer（左滑）/ Modal / HelpPanel / Lightbox / Popover 浮于布局外</p
     </div>
   </div>
 
-  <h2 id="r-batches"><span class="no">1</span>B0–B5 实施记录与 B5 后演进（全部已完成 ✅）</h2>
+  <h2 id="r-batches"><span class="no">1</span>B0–B6 实施记录（全部已完成 ✅）</h2>
   <div class="batch">
     <div class="b-id">B0</div><div class="b-title">✅ 基座：双主题令牌与全局样式</div>
     <div class="b-body"><p>重写 <code>app.css</code> 双套令牌 + 基础控件 + 工具类；新建 <code>icons.ts</code>。</p></div>
@@ -1845,8 +1916,8 @@ LogDrawer（左滑）/ Modal / HelpPanel / Lightbox / Popover 浮于布局外</p
     <div class="b-id">B5</div><div class="b-title">✅ 三工作台改造 + AI 生图全链路</div>
     <div class="b-body">
       <p><strong>导航与布局</strong>：五步 Stepper 改为 TopNav 三工作台 chip（archive/replace/ai）+ 就绪度状态点 + 连接线 + ③队列角标 + 右端激活作用域回显；<code>ui.workbench</code> 不持久化；新增三语 i18n（zh-CN/zh-TW/en，<code>ngm-lang</code>）与侧栏语言菜单。</p>
-      <p><strong>替换台读写分栏</strong>：<code>.wb-split</code> 左 320（ReplacePanel + PlayerViewer 常驻）/ 右弹性读；PlayerViewer 重构——头像旁搜索区（搜索/上一个·下一个/多命中计数）、信息胶囊单池、动作三钮（指定替换 / 重掷替换 / 送生图），容器查询 360px 窄栏堆叠。</p>
-      <p><strong>结果区收敛</strong>：ResultsSection 三 Tab 改为 <code>RosterSnapshotTabs</code> 二 Tab（名单/快照），选择存 <code>appStore.rtfPreview</code> 两工作台共享；PlayersTable 新增勾选列、「加入队列（N）」、末列「去抽图/已选」、dense 精简列集 + 拓展列开关；表格行高令牌化 <code>--table-row-h:40px</code>，行数由 ResizeObserver 实测推导（存档台下限 8、dense 下限 3）。</p>
+      <p><strong>替换台读写分栏</strong>：<code>.wb-split</code> 左 320（ReplacePanel + PlayerViewer 常驻）/ 右弹性读；PlayerViewer 重构——头像旁搜索区（搜索/上一个·下一个/多命中计数）、信息胶囊单池、动作三钮（指定替换 / 重掷替换 / 送生图），容器查询 360px 窄栏堆叠。<em>（B6 改为顶行双卡 + 四动作钮，见下。）</em></p>
+      <p><strong>结果区收敛</strong>：ResultsSection 三 Tab 改为 <code>RosterSnapshotTabs</code> 二 Tab（名单/快照），选择存 <code>appStore.rtfPreview</code> 两工作台共享；PlayersTable 新增勾选列、「加入队列（N）」、末列「去抽图/已选」、dense 精简列集 + 拓展列开关；表格行高令牌化，行数由 ResizeObserver 实测推导。<em>（B6：行高定 38、dense 取消、拓展列默认开、名单卡单实例。）</em></p>
       <p><strong>AI 生图台</strong>：ImageAiPanel（服务配置条 + 左右分栏）、GenSettingsCard（模板栏 / 提示词 / 负向折叠 / 实时画幅帧 / 参数流 / 校验态）、SourcePlayerCard（名单 UID 查询数据源）、ResultGallery（骨架/网格/持久记录/灯箱/保存并替换）、QueueDock（批量队列四态、阶段文案、失败重试、118px 缩略图、作用域切换护栏）、ProviderDialog / TemplateDialog / NumberStepper；Rust 侧六适配器（openai / volcano / dashscope / siliconflow / modelscope / localcomfyui）+ 队列与画廊持久化。用量台账已按产品决策删除，不入界面。</p>
       <ul><li><strong>验收（2026-10-14）</strong>：G1 0/0；G2 66/66；G3 build 成功（174 模块，CSS 61.78KB）；双主题 × 1280/1100/1024/900/560 走查三工作台无横向滚动；队列运行中切档确认、Esc 关抽屉/模态/灯箱、reduced-motion 均通过。</li></ul>
     </div>
@@ -1855,7 +1926,7 @@ LogDrawer（左滑）/ Modal / HelpPanel / Lightbox / Popover 浮于布局外</p
   <div class="batch">
     <div class="b-id">B5+</div><div class="b-title">✅ 帮助与规则维护演进（B5 之后落地）</div>
     <div class="b-body">
-      <p><strong>内置帮助</strong>：新增 <code>components/help/HelpPanel.svelte</code> 与 <code>lib/help.ts</code> 三语条目；侧栏底栏「教程/FAQ」写入 <code>ui.helpTab</code> 打开同一浮层，seg3 页签 + 左章节导航 + 右滚动正文 + 全文搜索（Ctrl/Cmd+F 聚焦，命中词 <code>&lt;mark&gt;</code> 高亮），Esc/点遮罩关闭。</p>
+      <p><strong>内置帮助</strong>：新增 <code>components/help/HelpPanel.svelte</code> 与 <code>lib/help.ts</code> 三语条目；侧栏底栏「教程/FAQ」打开帮助面板，seg3 页签 + 左章节导航 + 右滚动正文 + 全文搜索（Ctrl/Cmd+F 聚焦，命中词 <code>&lt;mark&gt;</code> 高亮）。（B6 起改为独立窗口，见下。）</p>
       <p><strong>国籍对照表编辑</strong>：新增 <code>setup/NationalityEditor.svelte</code> 对话框，应用内增删改「三字码 ↔ 各语言国籍全称」映射（含「只有码」条目与语言节点管理），保存时后端统一校验并<strong>原子写回 <code>data/nationalities.json</code></strong>，成功后立即生效。</p>
       <p><strong>规则模块抽取</strong>：规则文档解析/序列化/健康检查抽至 <code>lib/rules.ts</code>（parseRuleFile/formatDoc/healthIssues 等 20 个导出），RuleEditor 改为消费方。</p>
       <p><strong>悬停提示</strong>：新增令牌组 ⑲（<code>--tip-*</code> 8 个，值一律引用既有令牌故 light 不覆写）+ <code>.tip</code> 类 + <code>use:tip</code> action（<code>stores/app.svelte.ts</code>）；提示一律 use:tip，不再使用原生 title。</p>
@@ -1864,7 +1935,24 @@ LogDrawer（左滑）/ Modal / HelpPanel / Lightbox / Popover 浮于布局外</p
     </div>
   </div>
 
-  <h2 id="r-files"><span class="no">2</span>文件落地对照（当前路径，B5/B5+ 增量）</h2>
+  <div class="batch">
+    <div class="b-id">B6</div><div class="b-title">✅ 布局与密度重构（当前设计系统版本 1.2）</div>
+    <div class="b-body">
+      <p><strong>存档台改单列</strong>：取消「左写右读」分栏，当前任务卡独占整行；<code>SetupCard</code> 重排为 5 条路径行（头像包目录 / 头像包 config.xml / 名单来源 + 当前文件 / 存档 config.xml / 状态区），两行 config.xml 共用同一个 <code>xmlRow</code> snippet；底部状态区锁 <code>--setup-status-h:26px</code>，卡高由 <code>--task-min-h:290px</code> 兜底。</p>
+      <p><strong>名单来源三分段</strong>：RTF / FM24 存档 / 运行中游戏，存 <code>appStore.rosterSourceTab</code>；切换只改「当前文件」输入与可用动作，不自动扫描；扫描失败时在状态区显式告知「仍是上一份缓存（来源 · N 条）」，优先于完整性结论。</p>
+      <p><strong>替换台顶行双卡</strong>：<code>.wb-write</code> grid <code>1fr 2fr</code>——左「替换执行」（模式行 + 三开关同行 + CTA 沉底），右「单人替换」；名单卡改为 <code>.content</code> 直接子项全宽吃剩余高度，&lt;1100 双卡堆叠。</p>
+      <p><strong>单人卡重构</strong>：grid <code>150px | 1fr</code> 三行（搜索·控件 / 头像·属性 / 动作整行）；UID 等宽胶囊排首、姓名加粗次之；选图不再占输入框，动作四钮等分一行；写盘期间目标冻结（uid + 档 + 组），搜索/翻页/选图全锁。</p>
+      <p><strong>名单卡单实例</strong>：<code>RosterSnapshotTabs</code> 只在 <code>ui.workbench !== 'ai'</code> 时渲染一份，存档台↔替换台不重建；页码/搜索/排序/拓展列/滚动位置统一落 <code>appStore.rosterViewState</code>；dense 列集取消，两工作台统一 20 列、拓展列默认展开。</p>
+      <p><strong>密度与令牌</strong>：<code>--table-row-h</code> 40 → 38、新增 <code>--table-head-h</code>（表头独立令牌，分页公式现读）；新增 <code>--task-min-h</code> / <code>--setup-status-h</code> / <code>--roster-chrome-h</code> / <code>--roster-min-h</code>（≈417px，稳定 7 行）；任务卡内边距统一 10/16、子项 gap 2 + margin 2。</p>
+      <p><strong>四态工作台点</strong>：判据单点移至 <code>stores/status.svelte.ts</code>（normal / running / blocked / failed），TopNav 只做四态 → 颜色的映射；队列收尾自动替换期间 <code>queueAutoReplacing</code> 一并计入 busy，避免路径设置与写盘撞车。</p>
+      <p><strong>侧栏</strong>：新建 Profile / 关联目录由图标按钮改为文本小按钮（No Profile 空态升 primary CTA）；组项标 RTF / FM 两枚来源点；删除改竖排「删除」贴右缘；规则配置 / 国籍对照表迁入新增的「全局配置」区。</p>
+      <p><strong>帮助改独立窗口</strong>：<code>helpWindow.ts</code> + <code>HelpWindow.svelte</code> / <code>HelpPanelBody.svelte</code>，用 <code>WebviewWindow</code> 开真实 OS 窗口（label <code>help</code>），可拖到主窗口外；已存在则聚焦并切页签，主窗口关闭时一并关闭。</p>
+      <p><strong>写入安全</strong>：全自动批次收尾一次性写盘并加写锁；单人替换 / 重掷 / 保存并替换都带（档, 组）由后端在锁内比对，不一致直接拒绝；保存并替换弹窗显示作用域三件套与本次备份开关。</p>
+      <ul><li><strong>验收（2026-12-04）</strong>：G1 0/0；G2 <strong>152/152</strong>（11 文件：api 9、app 20+3+1+9、log 2+10、imageai 71、pagedResource 12、rules 11、help 4）；G3 build 成功（CSS 93.50KB / gzip 15.85KB，JS 512.64KB / gzip 165.08KB）。</li></ul>
+    </div>
+  </div>
+
+  <h2 id="r-files"><span class="no">2</span>文件落地对照（当前路径，B5 / B5+ / B6 增量）</h2>
   <table>
     <tr><th>文件</th><th>批次</th><th>说明</th></tr>
     <tr><td><code>app.css</code>、<code>App.svelte</code></td><td>B0/B5</td><td>令牌新增（stage/媒体浮层/胶囊族/行高/队列尺寸等）；三工作台装配</td></tr>
@@ -1876,16 +1964,22 @@ LogDrawer（左滑）/ Modal / HelpPanel / Lightbox / Popover 浮于布局外</p
     <tr><td><code>stores/imageai.svelte.ts</code>、<code>types.ts</code>（Gen*/Queue*/Provider*）、<code>text.ts</code> 三语</td><td>B5</td><td>生图状态/队列事件/契约类型/文案</td></tr>
     <tr><td><code>src-tauri/src/image_ai*.rs</code>、<code>image_ai_providers/*.rs</code>（6 适配器）、<code>assets/image_ai*.json</code></td><td>B5</td><td>生成链、队列、画廊与内置服务商/模板</td></tr>
     <tr><td><code>components/setup/NationalityEditor.svelte</code></td><td>B5+</td><td>国籍对照表编辑对话框（三字码 ↔ 各语言全称，含「只有码」条目与语言节点管理，原子写回 data/nationalities.json）</td></tr>
-    <tr><td><code>components/help/HelpPanel.svelte</code>、<code>lib/help.ts</code></td><td>B5+</td><td>内置教程/FAQ 浮层（seg3 页签、章节导航、全文搜索）与三语条目</td></tr>
+    <tr><td><code>components/help/HelpPanel.svelte</code>、<code>lib/help.ts</code></td><td>B5+/B6</td><td>帮助正文与三语条目；B6 起拆为 <code>HelpWindow.svelte</code>（窗口壳）+ <code>HelpPanelBody.svelte</code>（正文），由 <code>helpWindow.ts</code> 开独立 OS 窗口</td></tr>
     <tr><td><code>lib/rules.ts</code></td><td>B5+</td><td>规则文档解析/序列化/健康检查抽取（20 个导出，RuleEditor 消费）</td></tr>
     <tr><td><code>lib/ui/generatedImageSave.ts</code></td><td>B5+</td><td>生成图另存为共用动作（画廊与队列坞单点）</td></tr>
+    <tr><td><code>stores/status.svelte.ts</code></td><td>B6</td><td>三工作台四态判据单点（workbenchStatus，同时读 app / imageai 两个 store）</td></tr>
+    <tr><td><code>components/setup/SetupCard.svelte</code></td><td>B6</td><td>5 条路径行 + 名单来源 seg3 + 定高状态区；<code>xmlRow</code> snippet 供两行 config.xml 共用；规则/国籍入口迁出</td></tr>
+    <tr><td><code>components/replace/PlayerViewer.svelte</code></td><td>B6</td><td>150px 网格重排、四动作钮、写盘冻结；预览现场提升到 <code>appStore.viewer</code>（切台不丢）</td></tr>
+    <tr><td><code>components/results/RosterSnapshotTabs.svelte</code>、<code>PlayersTable.svelte</code></td><td>B6</td><td>单实例复用（切台不重建）、<code>rosterViewState</code> 持久化、dense 取消、拓展列默认开</td></tr>
+    <tr><td><code>app.css</code>（⑮ 组件尺寸组）</td><td>B6</td><td>行高 38 / 表头 38 / task-min-h 290 / setup-status-h 26 / roster-chrome-h 105 / roster-min-h ≈417</td></tr>
+    <tr><td><code>components/layout/Sidebar.svelte</code></td><td>B6</td><td>文本小按钮、组项 RTF/FM 双点、竖排删除、全局配置区（RuleEditor / NationalityEditor 挂载点）</td></tr>
   </table>
 
   <h2 id="r-gate"><span class="no">3</span>每批合并门槛</h2>
   <div class="grid3">
-    <div class="principle"><div class="p-no">门槛 A</div><h4>自动化</h4><p>pnpm check 0 error、vitest 全绿（当前 98/8 文件）、pnpm build 成功。</p></div>
+    <div class="principle"><div class="p-no">门槛 A</div><h4>自动化</h4><p>pnpm check 0 error、vitest 全绿（当前 152/11 文件）、pnpm build 成功。</p></div>
     <div class="principle"><div class="p-no">门槛 B</div><h4>视觉走查</h4><p>双主题 × 断点 × 三工作台状态矩阵；令牌覆盖率 100%；键盘与动效合规。</p></div>
-    <div class="principle"><div class="p-no">门槛 C</div><h4>回归走查</h4><p>建档/关联/扫描/三模式替换/取消/单人三动作；AI 单张生成、批量队列（启动/取消/重试/移除/查看图片/保存并替换）。</p></div>
+    <div class="principle"><div class="p-no">门槛 C</div><h4>回归走查</h4><p>建档/关联/扫描/三模式替换/取消/单人四动作；AI 单张生成、批量队列（启动/取消/重试/移除/查看图片/保存并替换）。</p></div>
   </div>
 
   <h2 id="r-scope"><span class="no">4</span>明确不在范围</h2>
@@ -1897,7 +1991,7 @@ LogDrawer（左滑）/ Modal / HelpPanel / Lightbox / Popover 浮于布局外</p
     </ul>
   </div>
 
-  <div class="doc-footer"><span>FM24 NewGen Panel v2.0 · 实施路径（B0–B5 及 B5 后演进已全部落地）</span><span>验收见「质量保障」§10</span></div>
+  <div class="doc-footer"><span>FM24 NewGen Panel v2.0 · 实施路径（B0–B6 已全部落地）</span><span>验收见「质量保障」§10</span></div>
  </div>
 </div>
 
@@ -1913,9 +2007,9 @@ LogDrawer（左滑）/ Modal / HelpPanel / Lightbox / Popover 浮于布局外</p
   <h2 id="q-gates"><span class="no">1</span>质量门槛</h2>
   <table>
     <tr><th>#</th><th>门槛</th><th>命令</th><th>通过标准</th></tr>
-    <tr><td><code>G1</code></td><td>类型与模板检查</td><td><code>pnpm check</code></td><td>0 error / 0 warning（2026-11-07 实测）</td></tr>
-    <tr><td><code>G2</code></td><td>单元测试</td><td><code>pnpm test</code></td><td>98/98 通过（8 文件：api 3、app 11、app.based 3、log 2、imageai 58、pagedResource 6、rules 11、help 4）</td></tr>
-    <tr><td><code>G3</code></td><td>生产构建</td><td><code>pnpm build</code></td><td>成功：181 模块，CSS 93.29KB / gzip 15.40KB，JS 451.87KB / gzip 148.57KB</td></tr>
+    <tr><td><code>G1</code></td><td>类型与模板检查</td><td><code>pnpm check</code></td><td>0 error / 0 warning（2026-12-04 实测）</td></tr>
+    <tr><td><code>G2</code></td><td>单元测试</td><td><code>pnpm test</code></td><td>152/152 通过（11 文件：api 9、app 20+3+1+9、log 2+10、imageai 71、pagedResource 12、rules 11、help 4）</td></tr>
+    <tr><td><code>G3</code></td><td>生产构建</td><td><code>pnpm build</code></td><td>成功：CSS 93.50KB / gzip 15.85KB，JS 512.64KB / gzip 165.08KB</td></tr>
     <tr><td><code>G4</code></td><td>视觉走查矩阵</td><td>§3/§4</td><td>双主题 × 断点 × 三工作台全项通过</td></tr>
     <tr><td><code>G5</code></td><td>键盘与焦点</td><td>§5/§7</td><td>Tab 全可达、焦点环无缺失、Esc 四浮层可关（抽屉/模态/灯箱/帮助面板）</td></tr>
     <tr><td><code>G6</code></td><td>动效合规</td><td>§6</td><td>≤200ms/≤8px，reduced-motion 全静默（spinner 降速）</td></tr>
@@ -1926,7 +2020,7 @@ LogDrawer（左滑）/ Modal / HelpPanel / Lightbox / Popover 浮于布局外</p
   <div class="doc-card">
     <ul>
       <li>基准窗口 1280×800 与 1440×900；断点矩阵 1440 / 1280 / 1180 / 1100 / 1024 / 900 / 560；硬下限抽检 860。</li>
-      <li>三工作台都要走：存档资料（SetupCard + 全宽表）、替换（wb-split + dense 表）、AI（conn-bar + 左右栏 + 队列四态 + 灯箱）。</li>
+      <li>三工作台都要走：存档资料（当前任务卡 5 行 + 全宽 20 列名单）、替换（顶行双卡 + 同一张名单卡）、AI（conn-bar + 左右栏 + 队列四态 + 灯箱）；两工作台间来回切两次，验证名单卡不重建（页码/搜索/滚动保留）。</li>
       <li>三语各切一次（zh-CN/zh-TW/en），验证无折行截断再切回。</li>
       <li>数据态：空状态（No Profile/无组/无名单/空队列/空画廊）+ 完整态（≥3 页名单、队列四态、生成结果 ≥4 张）。</li>
     </ul>
@@ -1938,7 +2032,8 @@ LogDrawer（左滑）/ Modal / HelpPanel / Lightbox / Popover 浮于布局外</p
     <li>双主题切换无白闪/残影（含 stage、灯箱媒体令牌、原生 option、滚动条交汇角）。</li>
     <li>同排控件等高（30/26/24 三档不混排）；按钮文字无省略截断。</li>
     <li>TopNav：当前台高亮与就绪点颜色语义不混淆；③角标计数=排队+在跑；作用域回显恒为激活档。</li>
-    <li>表格：40px 行高两表一致；表头粘顶；dense 默认不横滚、拓展列横滚只在容器内；勾选列与去抽图列对齐。</li>
+    <li>表格：38px 行高、38px 表头两表一致；表头粘顶；20 列宽表只做容器内横滚；勾选列与去抽图列对齐；两工作台列集与列宽完全一致。</li>
+    <li>高度契约：当前任务卡与替换台顶行同高（<code>--task-min-h</code>）；状态区提示出现/消失不改变卡高；名单卡稳定 7 行、无跳动。</li>
     <li>AI 台：画幅帧比例/尺寸与参数一致（标准实绿/自定义虚绿/违规红）；队列四态胶囊色差分明；灯箱关闭钮在深/浅主题下都可见（媒体令牌）。</li>
   </ul>
 
@@ -1947,8 +2042,8 @@ LogDrawer（左滑）/ Modal / HelpPanel / Lightbox / Popover 浮于布局外</p
     <tr><th>检查项</th><th>1280</th><th>1180</th><th>1100</th><th>1024</th><th>900</th><th>560</th></tr>
     <tr><td>侧栏 248/224/212/200 收敛，内容不重叠</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
     <tr><td>TopNav 连接线收窄、chip 换行不跨整行、作用域回显优先被压缩</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
-    <tr><td>替换台 wb-split：≥1100 左右分栏，&lt;1100 上下堆叠</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
-    <tr><td>dense 表默认 10 列不横滚；拓展列展开仅容器内横滚</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+    <tr><td>替换台顶行双卡：≥1100 并排 1:2，&lt;1100 上下堆叠</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+    <tr><td>名单卡 20 列默认不撑破：仅在 <code>.table-scroll</code> 内横滚；切台列宽不跳</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
     <tr><td>AI 台：≥1024 左右两栏；≤1024 上下堆叠不塌 0 高</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
     <tr><td>画幅帧 + 参数流：&lt;560 帧横置、竖分隔翻转</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>✓</td></tr>
     <tr><td>队列坞：条目长副行/详情省略不撑破左栏；缩略图换行</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
@@ -1974,8 +2069,8 @@ LogDrawer（左滑）/ Modal / HelpPanel / Lightbox / Popover 浮于布局外</p
   <h2 id="q-regression"><span class="no">8</span>业务回归（真实 Tauri 窗口）</h2>
   <div class="doc-card">
     <ol>
-      <li><strong>建档 → 关联组 → 设 RTF → 检查完整性（含补目录）→ 扫描RTF → 名单（搜索/排序/筛选/翻页/勾选入队/去抽图/头像气泡）→ 读取快照</strong>。</li>
-      <li><strong>三模式替换</strong>：保留/覆写/生成各一次；单人指定替换/重掷替换/送生图；取消与完成提示。</li>
+      <li><strong>建档 → 关联组 → 选名单来源（RTF / FM24 存档 / 运行中游戏各一次）→ 检查完整性（含补目录）→ 扫描 → 名单（搜索/排序/筛选/翻页/勾选入队/去抽图/头像气泡）→ 读取快照（两行 config.xml 各一次）</strong>；扫描失败一次，确认状态区明确告知「仍是上一份缓存」。</li>
+      <li><strong>三模式替换</strong>：保留/覆写/生成各一次；单人四项（选头像/指定替换/重掷替换/送生图）；替换运行中确认搜索与翻页被锁；取消与完成提示。</li>
       <li><strong>AI 生图</strong>：Key 提交（掩码不落盘）→ 单张生成（spinner/内联错误重试）→ 保存/保存并替换/同参重生/灯箱 → 名单勾选加入队列 → 启动/取消/查看单人/移除/失败重试/展开缩略图另存；运行中切档确认链路。</li>
     </ol>
   </div>
@@ -1988,6 +2083,7 @@ LogDrawer（左滑）/ Modal / HelpPanel / Lightbox / Popover 浮于布局外</p
     <tr><td class="nowrap">2026-09-27</td><td>目录按域归组 + 宽表撑宽 P1 修复</td><td>17/17 通过；minmax(0,1fr) 宽度约束链补齐</td></tr>
     <tr><td class="nowrap">2026-10-14</td><td>design-preview.html 同步 NGM DS 1.1；三工作台 + AI 生图链路复验</td><td>G1 <code>svelte-check</code> 0 错 0 警；G2 <strong>66/66</strong>（6 文件，含 imageai store 41 用例、pagedResource 6 用例）；G3 build 成功（174 模块，CSS 61.78KB）。预览稿令牌与 <code>app.css</code> 逐组对齐（stage/媒体浮层/胶囊族/--table-row-h/--control-h-xs/--shadow-side 等新增组全覆盖），界面预览改为三工作台可切换结构（TopNav chip 即切换器），名单表按现协议改为勾选+去抽图 20 列、dense 10 列，结果区二 Tab，新增 AI 台全要素 mock（配置条/画幅帧/参数流/队列四态/画廊/灯箱）；文档（设计系统/实施路径/质量保障）同步至当前组件与 stores 结构</td></tr>
     <tr><td class="nowrap">2026-11-07</td><td>B5 后演进（内置帮助 / NationalityEditor / rules.ts 抽取 / ⑲ 悬停提示 / 另存共用动作）复验回写本稿</td><td>G1 <code>svelte-check</code> 0 错 0 警；G2 <strong>98/98</strong>（8 文件，新增 rules 11、help 4 用例，imageai 增至 58）；G3 build 成功（181 模块，CSS 93.29KB / gzip 15.40KB，JS 451.87KB / gzip 148.57KB）。设计令牌补 ⑲ 组、新增 §2.8 悬停提示节，组件清单补 help/、NationalityEditor、rules.ts、generatedImageSave</td></tr>
+    <tr><td class="nowrap">2026-12-04</td><td>B6 布局与密度重构 → 设计系统 1.2 / 预览稿同步</td><td>G1 <code>svelte-check</code> 0 错 0 警；G2 <strong>152/152</strong>（11 文件，新增 app.init 1、app.races 9、log.backfill 10，imageai 增至 71、pagedResource 增至 12、api 增至 9）；G3 build 成功（CSS 93.50KB / gzip 15.85KB，JS 512.64KB / gzip 165.08KB）。预览稿改：存档台单列 + 五行任务卡 + 名单来源分段、替换台顶行双卡 1:2 + 全宽名单卡、单人卡 150px 网格与四动作钮、四态工作台点、侧栏全局配置区与竖排删除；文档补 §5.10（任务卡/单人卡重构）、§2.5 高度契约、帮助窗口、单实例名单卡与视图态持久化说明</td></tr>
   </table>
 
   <div class="doc-footer"><span>FM24 NewGen Panel · UI 质量保障方案 v2</span><span>G1–G7 全绿方可合并 · 本页为当前唯一 QA 依据</span></div>
@@ -2009,18 +2105,31 @@ function switchWb(wb){
   ['archive','replace','ai'].forEach(k=>{
     document.getElementById('wb-'+k).classList.toggle('hidden',k!==wb);
   });
+  /* 名单卡单实例：存档台与替换台共用，AI 台不渲染（与 App.svelte 的 {#if ui.workbench !== 'ai'} 同构） */
+  document.getElementById('roster-card').classList.toggle('hidden',wb==='ai');
   document.querySelectorAll('.topnav .wb').forEach(b=>{
     const on=b.dataset.wb===wb;
     b.classList.toggle('current',on);
     if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
   });
 }
-/* ---- 名单/快照 二 Tab：按组隔离（archive / replace 各一组） ---- */
+/* ---- 名单/快照 二 Tab（单实例，两个工作台共享同一份选择） ---- */
 function dataTab(group,tab){
   const root=document.querySelector('[data-tabgroup="'+group+'"]');
   if(!root)return;
   root.querySelectorAll('.seg-tabs button').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
   root.querySelectorAll('[data-tabpane]').forEach(p=>p.classList.toggle('hidden',p.dataset.tabpane!==tab));
+}
+/* ---- 名单来源三分段：只切「当前文件」行的输入路线，不自动扫描（仅预览稿演示） ---- */
+function setSource(kind){
+  document.querySelectorAll('.source-seg button').forEach((b,i)=>{
+    const on=['rtf','fm','memory'][i]===kind;
+    b.classList.toggle('active',on);
+    b.setAttribute('aria-pressed',String(on));
+  });
+  document.querySelectorAll('[data-srcrow]').forEach(r=>{
+    r.classList.toggle('hidden',r.dataset.srcrow!==kind);
+  });
 }
 /* ---- 抽屉 / 模态 / 灯箱：打开时隐藏设计稿控制条 ---- */
 function syncLayerBar(){
@@ -2078,7 +2187,7 @@ document.addEventListener('keydown',(e)=>{
   const wb=p.get('wb');
   if(['archive','replace','ai'].includes(wb))switchWb(wb);
   const tab=p.get('tab');
-  if(tab==='table'||tab==='snapshot'){dataTab('archive',tab);dataTab('replace',tab);}
+  if(tab==='table'||tab==='snapshot'){dataTab('roster',tab);}
   if(p.get('drawer')==='1')document.getElementById('drawer-layer').classList.remove('hidden');
   if(p.get('modal')==='1')document.getElementById('modal-layer').classList.remove('hidden');
   syncLayerBar();

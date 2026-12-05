@@ -123,12 +123,39 @@
   --control-h: 30px;
   --control-h-sm: 26px;
   --control-h-xs: 24px; /* 嵌入式迷你控件（输入框内提交钮、行内链接钮） */
-  /* 表格行高（= 表头高，两处预览表共用）：纵向内边距归零后由 tr 高度固化，
-     30px 头像与按钮都装得下。每页行数 = floor(.table-scroll 实测高 / 此值) − 1
-     （机制见 pagedResource.#measure）——调这里的值即调行数 */
-  --table-row-h: 40px;
-  /* 全局滚动条厚度（纵横同值，classic 占位型）：宽表横滚时占满底部一条；
-     横滚条占位会自动压小 .table-scroll 的 clientHeight，行数推导随之自适配，无需手工留余量 */
+  /* 表格行高：纵向内边距归零后由 tbody tr 高度固化，30px 头像与按钮都装得下。
+     每页行数 = floor((.table-scroll 实测高 − 表头高) / 此值)（机制见 pagedResource.#measure） */
+  --table-row-h: 38px;
+  /* 表头、行高统一为 38px */
+  --table-head-h: 38px;
+  /* 上层「任务区」的统一最小高度（当前任务卡与替换台顶行双卡共用）。
+     统一卡内 padding 10/16、gap 2、直接子项 margin 2 后：
+       当前任务卡自然高 ≈289（4 条路径行 + 来源行 + 状态区）
+       替换台顶区自然高 ≈284（单人卡 150 头像行 + 动作行）
+     若仍取 280，存档台会被内容撑到 289、替换台停在 284，下层 flex:1 名单卡
+     就会分到不同剩余高度。取 290 让两边都由同一个下限决定，下层高度才一致。 */
+  --task-min-h: 290px;
+  /* 当前任务卡底部状态区的固定高度：无组引导 / 完整性结论都在区内，
+     引导提示单行省略；高度锁死使提示出现或消失都不改变卡片总高 */
+  --setup-status-h: 26px;
+  /* 名单/快照卡的卡内固定开销（表头以外的部分）：按统一卡内节奏计算 ——
+     上下内边距 10+10 = 20，边框 2
+     Tab 行 ≈29，Tab 直接子项 margin 上下各 2
+     卡内 gap 2，card-body 直接子项 margin 上下各 2
+     工具条 30 + table-pane gap 2 + 表框 2 + 常驻横滚条 10
+     合计 105px */
+  --roster-chrome-h: calc(
+    var(--sp-4) + var(--sp-4) + 2px + 29px + 4px + 2px + 4px
+    + var(--control-h) + 2px + 2px + var(--scrollbar-size)
+  );
+  /* 名单/快照卡的最小高度：卡内开销 + 表头 + 7 行数据 + 8px 亚像素安全余量。
+     8px 余量吸收浏览器亚像素舍入，保证 pageSize 稳定算出 7。
+     合计 ≈ 105 + 38 + 7×38 + 8 = 417px —— 两个工作台共用，行数因此一致；
+     空间富余时卡片仍被 flex 拉高，不是固定高度 */
+  --roster-min-h: calc(
+    var(--roster-chrome-h) + var(--table-head-h) + 7 * var(--table-row-h) + 8px
+  );
+  /* 全局滚动条厚度（纵横同值，classic 占位型）：表格底部横滚条常驻占位（见 .table-scroll） */
   --scrollbar-size: 10px;
   /* 队列坞展开结果缩略图边长（正方形容器与图片共用） */
   --thumb-queue-size: 118px;
@@ -262,28 +289,34 @@ select option { background: var(--bg-surface); color: var(--text-1); }
 @media (max-width: 1024px) {
   .app { grid-template-columns: 212px minmax(0, 1fr); }
 }
+/* 矮屏只降低名单卡的行数下限，空间富余时仍由 flex 自动撑高。 */
+@media (max-height: 768px) {
+  :root {
+    --roster-min-h: calc(
+      var(--roster-chrome-h) + var(--table-head-h) + 4 * var(--table-row-h) + 8px
+    );
+  }
+}
 @media (max-width: 900px) {
   .app { grid-template-columns: 200px minmax(0, 1fr); }
   .content { padding: var(--sp-3) var(--sp-5); gap: var(--sp-3); }
 }
 
 /* ============================================================
-   替换台两栏（读写分栏）：左栏 320 写 / 右栏弹性读
+   替换台横向分栏：顶行双卡并排（批量+单人）
    ============================================================ */
-/* 行高锁为工作台可用高度：右栏独占全高内部滚动，左栏超出则栏内滚动，不挤状态栏 */
-.wb-split {
-  flex: 1; min-height: 0; min-width: 0;
-  display: grid; grid-template-columns: 320px minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr); gap: var(--sp-4);
+/* 双卡并排：批量替换占 1 份、单人替换占 2 份（1:2），给单人卡更多宽度以便胶囊横铺；
+   卡内容器查询在容器收窄时自动回退纵向堆叠，无需视口断点介入。
+   顶行按内容自然取高，名单卡靠 .card.grow 的 flex:1 吃剩余高度（与存档台同构） */
+.wb-write {
+  min-width: 0;
+  display: grid; grid-template-columns: 1fr 2fr;
+  gap: var(--sp-4);
+  min-height: var(--task-min-h);   /* 与当前任务卡共用同一下限（290），两边上层高度相等 */
 }
-.wb-write { min-width: 0; display: flex; flex-direction: column; gap: var(--sp-4); overflow-y: auto; }
-/* <1100：退化为上下堆叠（写在上、读在下）；ReplacePanel 内的 900px 是面板级断点，勿混 */
+/* <1100：双卡上下堆叠（仍在名单上方）；ReplacePanel 内的 900px 是面板级断点，勿混 */
 @media (max-width: 1100px) {
-  .wb-split {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-  .wb-write { overflow-y: visible; }
+  .wb-write { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ============================================================
@@ -295,22 +328,15 @@ select option { background: var(--bg-surface); color: var(--text-1); }
   display: flex; flex-direction: column; overflow-y: auto;
   z-index: 1;
 }
-.sidebar section { padding: var(--sp-2) var(--sp-5); }
+.sidebar section { padding: var(--sp-2) var(--sp-5); flex-shrink: 0; }
 .side-head {
   display: flex; justify-content: space-between; align-items: center;
   margin: var(--sp-5) 2px var(--sp-3); font-size: var(--fs-sm); color: var(--text-2);
   letter-spacing: .6px; font-weight: var(--fw-semibold);
 }
-/* 区块标题右侧「＋」：幽灵小按钮，悬停转强调色 */
-.side-head .icon-btn {
-  border: 1px solid var(--hairline-2); background: var(--bg-raised); color: var(--text-2);
-  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out),
-              border-color var(--dur-fast) var(--ease-out);
-}
-.side-head .icon-btn svg { width: 12px; height: 12px; }
-.side-head .icon-btn:hover:not(:disabled) {
-  background: var(--accent-soft); border-color: var(--accent); color: var(--accent);
-}
+/* 区块标题右侧 CTA 小按钮：沿用全局 .btn.sm，微调图标尺寸对齐标题字号 */
+.side-head .btn.sm svg { width: 12px; height: 12px; }
+.side-head .btn.sm.primary svg { color: var(--accent-contrast); }
 .group-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .group-list li {
   position: relative; display: flex; align-items: stretch;
@@ -323,19 +349,22 @@ select option { background: var(--bg-surface); color: var(--text-1); }
 }
 .group-item {
   flex: 1; min-width: 0; text-align: left; background: none; border: none;
-  padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-4); cursor: pointer; display: flex; flex-direction: column; gap: 2px;
+  padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-4); cursor: pointer;
+  display: flex; flex-direction: column; gap: 2px;
   border-radius: var(--radius-md); color: var(--text-1);
   transition: background-color var(--dur-fast) var(--ease-out);
 }
 /* 悬停反馈只给非当前、可用的条目（当前组是软底选中态，不被中性悬停色覆盖） */
 .group-list li:not(.current) .group-item:hover:not(:disabled) { background: var(--bg-raised); }
 .group-item .g-name, .g-name {
-  font-size: var(--fs-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--fs-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
 .group-list li.current .g-name { font-weight: var(--fw-semibold); }
+/* 状态标签行：RTF/FM 并排第二行左侧 */
+.g-tags { display: inline-flex; align-items: center; gap: var(--sp-3); align-self: flex-start; }
 .g-rtf {
-  display: flex; align-items: center; gap: var(--sp-2);
-  font-size: var(--fs-xs); color: var(--text-3);
+  display: inline-flex; align-items: center; gap: var(--sp-1);
+  font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap;
 }
 .g-rtf::before {
   content: ''; width: 6px; height: 6px; border-radius: var(--radius-circle);
@@ -343,17 +372,21 @@ select option { background: var(--bg-surface); color: var(--text-1); }
 }
 .g-rtf.ok { color: var(--ok); }
 .g-rtf.ok::before { background: var(--ok); }
-/* 组条目删除「×」：常态透明描边占位，悬停红描边出现时无布局跳动 */
-.group-list .icon-btn.danger {
-  align-self: center;
-  border: 1px solid transparent; background: transparent; color: var(--text-2);
-  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out),
-              border-color var(--dur-fast) var(--ease-out);
+/* 组条目右侧删除按钮：纵向"删/除"、与组行等高、宽度自适应单汉字、无外边距贴右 */
+.group-del {
+  border: none; background: transparent; cursor: pointer; color: var(--text-3);
+  display: flex; align-items: stretch; justify-content: center;
+  writing-mode: vertical-rl; text-orientation: upright;
+  font-size: var(--fs-xs); font-weight: var(--fw-semibold);
+  padding: 0 4px; border-radius: 0; flex-shrink: 0; align-self: stretch;
+  letter-spacing: 1px;
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
 }
-.group-list .icon-btn.danger svg { width: 12px; height: 12px; }
-.group-list .icon-btn.danger:hover:not(:disabled) {
-  background: var(--danger-soft); border-color: var(--danger); color: var(--danger);
-}
+.group-del:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger); }
+.group-del:disabled { opacity: .55; cursor: not-allowed; }
+/* 全局配置区按钮：两个小按钮纵向堆叠，宽度一致 */
+.global-actions { display: flex; flex-direction: column; gap: var(--sp-2); }
+.global-actions .btn.sm { width: 100%; }
 .side-foot {
   margin-top: auto; padding: var(--sp-5) var(--sp-6); border-top: 1px solid var(--hairline);
   display: flex; flex-wrap: nowrap; gap: var(--sp-1); align-items: center;
@@ -405,12 +438,15 @@ select option { background: var(--bg-surface); color: var(--text-1); }
    ============================================================ */
 .card, .pcard {
   background: var(--bg-surface); border: 1px solid var(--hairline);
-  border-radius: var(--radius-lg); padding: var(--sp-5) var(--sp-6);
+  border-radius: var(--radius-lg); padding: var(--sp-4) var(--sp-6);
   box-shadow: var(--shadow-1); min-width: 0;
+  display: flex; flex-direction: column; gap: 2px;
 }
+/* 卡内直接子容器统一 2px 外边距；纵向间距由父级 gap 承担 */
+.card > *, .pcard > * { margin: 2px; }
 .card-title {
   display: flex; align-items: center; gap: var(--sp-3);
-  font-size: var(--fs-lg); font-weight: var(--fw-semibold); margin-bottom: var(--sp-3); color: var(--text-1);
+  font-size: var(--fs-lg); font-weight: var(--fw-semibold); color: var(--text-1);
 }
 .card-title .muted { font-weight: 400; }
 /* 标题绿条：.card-title / .seg-tabs / .pcard-h 三处共用同一几何，单点维护 */
@@ -422,7 +458,6 @@ select option { background: var(--bg-surface); color: var(--text-1); }
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: var(--sp-3);
 }
 .pcard-h > span {
   display: inline-flex;
@@ -433,17 +468,17 @@ select option { background: var(--bg-surface); color: var(--text-1); }
 }
 /* 绿条几何见上行共用选择器，这里只补与文字的间距 */
 .pcard-h > span::before { margin-right: var(--sp-3); }
-/* 撑满剩余高度的卡片（结果区/结果画廊用）：flex:1 之外必须有 min-height 下限——
-   flex 子项默认可被压到内容高度以下，塌了之后内部「flex:1 + overflow:auto」的画廊会溢出卡片、
-   连空态（.empty 的 min-height:150px）都会被挤变形 */
+/* 结果卡（名单/快照）：最小高度由卡内组件算出（--roster-min-h，容纳 7 行），
+   两个工作台共用；空间富余时仍由 flex:1 继续拉高，不在窗口变高时留空 */
 .card.grow, .pcard.grow { flex: 1; min-height: 220px; display: flex; flex-direction: column; min-width: 0; }
+.card.grow { min-height: var(--roster-min-h); }
 /* grow 卡里的标题行定高，不参与伸缩 */
 .pcard.grow > .pcard-h { flex: none; }
 /* min-width:0 让宽表只在 .table-scroll 内部横滚，不把 .card-body / 网格列撑宽 */
 .card-body { flex: 1; min-height: 0; min-width: 0; overflow: auto; display: flex; flex-direction: column; }
 
 /* 完整性状态行（胶囊 + 旁注）与规则配置分隔行 */
-.statusline { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); font-size: var(--fs-sm); flex-wrap: wrap; }
+.statusline { display: flex; align-items: center; gap: var(--sp-3); margin: 0; font-size: var(--fs-sm); flex-wrap: wrap; }
 .statusline .note { color: var(--text-3); font-size: var(--fs-sm); }
 .rule-row {
   margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--hairline);
@@ -452,7 +487,7 @@ select option { background: var(--bg-surface); color: var(--text-1); }
 .rule-row .note { color: var(--text-3); font-size: var(--fs-sm); }
 
 /* 替换执行：主操作行与进度行（按钮几何完全沿用 button.btn 标准档 30px） */
-.cta-row { display: flex; gap: var(--sp-3); margin: var(--sp-3) 0 2px; }
+.cta-row { display: flex; gap: var(--sp-3); margin: 2px; }
 .cta-row .btn.primary { flex: 1; }
 .cta-row .btn.cancel { width: 92px; }
 /* 替换进度画进主 CTA 本身：按钮作定位容器裁剪溢出，填充层在下、文字浮在上层 */
@@ -491,7 +526,7 @@ select option { background: var(--bg-surface); color: var(--text-1); }
 .row label, .row .row-label { width: 78px; text-align: right; color: var(--text-2); flex-shrink: 0; }
 .path-row {
   display: grid; grid-template-columns: 78px minmax(0, 1fr) auto;
-  align-items: center; gap: var(--sp-4); margin: var(--sp-2) 0;
+  align-items: center; gap: var(--sp-4); margin: 2px;
 }
 .path-row label, .path-row .row-label { text-align: right; color: var(--text-2); }
 .path-row input { width: 100%; min-width: 0; }
@@ -613,7 +648,7 @@ textarea.editor {
 textarea.editor:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring); }
 /* 模态标题区内的分段控件不撑满（其余分段控件几何见「分段控件 / Tabs」） */
 .modal-title .seg3 { width: auto; }
-.modal-title .seg3 button { flex: none; padding: var(--sp-2) var(--sp-6); }
+.modal-title .seg3 button { flex: none; }
 /* 弹窗内联操作行（规则编辑 / 服务商 / 模板共用） */
 .modal-actions { display: flex; align-items: center; gap: var(--sp-4); }
 
@@ -639,12 +674,12 @@ button.btn.primary {
 }
 button.btn.primary:hover:not(:disabled) { background: var(--accent-hover); color: var(--accent-contrast); }
 button.btn.primary:active:not(:disabled) { background: var(--accent-press); }
-/* 危险按钮：幽灵红字（悬停红软底）；保留 danger-solid 类名用于侧栏固定宽按钮 */
+/* 危险按钮：幽灵红字（悬停红软底）；danger-solid 侧栏删档按钮的固定宽变体 */
 button.btn.danger, button.btn.danger-solid { color: var(--danger); }
 button.btn.danger:hover:not(:disabled), button.btn.danger-solid:hover:not(:disabled) {
   background: var(--danger-soft); border-color: var(--danger); color: var(--danger);
 }
-/* 满底/危险按钮禁用态：中性灰，无彩色残影（含去掉主按钮的绿色投影） */
+/* 主按钮/危险按钮禁用态：中性灰，无彩色残影（含去掉主按钮的强调色投影） */
 button.btn.primary:disabled, button.btn.danger-solid:disabled {
   background: var(--bg-raised); border-color: var(--hairline-2); color: var(--text-3);
   box-shadow: none;
@@ -670,10 +705,14 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 /* ============================================================
    分段控件 / Tabs / 模式 chip（过渡）
    ============================================================ */
-.seg3 { display: flex; background: var(--bg-inset); border: 1px solid var(--hairline); border-radius: var(--radius-md); padding: 3px; gap: 2px; }
+.seg3 {
+  display: flex; width: max-content; max-width: 100%;
+  background: var(--bg-inset); border: 1px solid var(--hairline); border-radius: var(--radius-md);
+  padding: 3px; gap: 2px;
+}
 .seg3 button {
   flex: 1; border: 1px solid transparent; background: none; padding: var(--sp-2) var(--sp-4); border-radius: var(--radius-sm);
-  cursor: pointer; color: var(--text-2); font-size: var(--fs-md);
+  cursor: pointer; color: var(--text-2); font-size: var(--fs-md); white-space: nowrap;
   transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out),
               border-color var(--dur-fast) var(--ease-out);
 }
@@ -686,7 +725,6 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 /* 结果区 Tab 行：字号/绿条对齐 .card-title（绿条几何见卡片原语的共用选择器） */
 .seg-tabs {
   display: flex; align-items: center;
-  margin: 0 0 var(--sp-3);
 }
 .seg-tabs::before { margin-right: var(--sp-3); }
 .seg-tabs button {
@@ -851,8 +889,8 @@ table.grid th, table.grid td {
   padding: 0 var(--sp-5); text-align: left; white-space: nowrap; vertical-align: middle;
   border-bottom: 1px solid var(--hairline);
 }
-/* 表头高 = 行高：同一令牌固化 */
-table.grid thead tr,
+/* 表头与表体行高统一 38px（两令牌同值；保留独立令牌以便将来单点微调） */
+table.grid thead tr { height: var(--table-head-h); }
 table.grid tbody tr { height: var(--table-row-h); }
 table.grid th {
   background: var(--bg-inset); color: var(--text-2); font-weight: var(--fw-semibold);
@@ -871,12 +909,11 @@ table.grid tbody tr:hover { background: var(--bg-raised); }
 /* ---- 工具条 ------------------------------------------------------------------------------------------------------ */
 /* 工具条：定高（控件 --control-h），两表同高，每页行数推导才有稳定基数。
    窄栏（替换台 670px 分栏）折成两排时：行距单列 sp-1（4）——row-gap 只在折行时占位，
-   单排场景不占、存档台几何不受影响；与 mb(sp-1) 合计比旧值省 10px，恰好等于一条横滚条
-   （--scrollbar-size），保证「次要列」开关前后滚动盒都还够同一档行数，不随横滚条掉行。 */
+   单排场景不占、存档台几何不受影响；与 mb(sp-1) 合计比旧值省 10px，为窄栏换行时的行数留余量。 */
 .table-toolbar {
   display: flex; align-items: center; flex-wrap: wrap;
   column-gap: var(--sp-4); row-gap: var(--sp-1);
-  min-height: var(--control-h); margin-bottom: var(--sp-1); min-width: 0;
+  min-height: var(--control-h); min-width: 0;
 }
 /* 工具条：平铺 + 自然换行——放得下就同排（存档台一整排），放不下才往下换行，
    不预设排数；分页器由自身 margin-left:auto 贴右（换到次行也贴右） */
@@ -900,22 +937,24 @@ table.grid tbody tr:hover { background: var(--bg-raised); }
 
 /* ---- 滚动容器 / 面板 --------------------------------------------------------------------------------------------- */
 /* 表格滚动容器：粘顶表头在此盒内吸住；宽表只在此处内部横滚。
-   它是卡片内的 flex 余量盒——Tab 行/工具条(含窄栏换行成两排)/横滚条/卡片内边距都在它之外或由浏览器扣减，
-   clientHeight 即真实可用高，每页行数直接由它推导（见 pagedResource.#measure），不做固定减法 */
+   【横滚条常驻】overflow-x: scroll 让底部始终留出 --scrollbar-size 槽位：
+   拓展列展开/收起、基础/拓展名单切换时滚动盒高度恒定，每页行数不会在 5/6 之间跳。
+   槽位开销已计入 --roster-chrome-h（表头/行高统一 38px）。
+   行数 = floor((clientHeight − 表头高) / 行高)，见 pagedResource.#measure */
 .table-scroll {
   flex: 1; min-height: 0; min-width: 0;
-  overflow: auto;
+  overflow-y: auto; overflow-x: scroll;
   border: 1px solid var(--hairline); border-radius: var(--radius-md);
 }
 /* 表格面板（名单 / 快照两卡同构）：撑满 .card-body，工具条定高 + 滚动区吃剩余高度。
-   --table-chrome-h 仅作文档参考：工具条单排时表头外固定区 = 控件 30 + 下边距 4 + 边框 2 = 36；
-   窄栏（如替换台 670px 分栏）工具条会 flex 换行成两排（30+行距4+26+mb4+边框2=66），
+   --table-chrome-h 仅作文档参考：工具条单排时表头外固定区 = 控件 30 + gap 2 + 边框 2 = 34；
+   窄栏（如替换台 670px 分栏）工具条会 flex 换行成两排（30+行距4+26+gap2+边框2=64），
    真实高度由布局决定，JS 不消费此令牌。行数只认 .table-scroll 的实测 clientHeight——调布局即调行数 */
 .table-pane {
-  --table-chrome-h: 36px;
+  --table-chrome-h: 34px;
   display: flex; flex-direction: column;
   height: 100%; min-height: 0; min-width: 0;
-  gap: 0; /* 工具条↔滚动区只保留工具条 mb(sp-1) 一道间距，避免双间距重复占高 */
+  gap: 2px; /* 工具条↔滚动区的唯一间距来源 */
 }
 
 /* ============================================================
@@ -955,6 +994,9 @@ table.grid tbody tr:hover { background: var(--bg-raised); }
 .wb-dot { width: var(--sp-3); height: var(--sp-3); border-radius: var(--radius-circle); flex-shrink: 0; background: var(--hairline-2); }
 .wb-dot.ok { background: var(--ok); }
 .wb-dot.warn { background: var(--warn); }
+/* 四态里的「进行中 / 失败」：圆点几何不变，只补两色（颜色本身不承载信息，说明在悬停提示里） */
+.wb-dot.running { background: var(--accent); }
+.wb-dot.danger { background: var(--danger); }
 .wb-dot.idle { background: var(--text-3); }
 /* 队列数量角标：切去别的工作台时条数在此可见（不进状态栏） */
 .wb-badge {
@@ -975,7 +1017,7 @@ table.grid tbody tr:hover { background: var(--bg-raised); }
 /* ============================================================
    品牌区 / 主题切换
    ============================================================ */
-.brand-row { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-6) var(--sp-6) var(--sp-5); }
+.brand-row { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-6) var(--sp-6) var(--sp-5); flex-shrink: 0; }
 .brand-text { flex: 1; min-width: 0; }
 .brand-logo {
   width: 38px; height: 38px; border-radius: var(--radius-xl); display: block;
@@ -1015,44 +1057,68 @@ table.grid tbody tr:hover { background: var(--bg-raised); }
 /* ============================================================
    球员卡（单人替换，B3）
    ============================================================ */
-.player-card { display: flex; gap: var(--sp-7); flex-wrap: wrap; }
+.player-card {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  /* 中间行（face + side）锁死头像高度，使右侧属性信息高度 = 头像高度；
+     search 与 controls 按内容取高，actions 按按钮取高 */
+  grid-template-rows: auto 150px auto;
+  grid-template-areas:
+    "search   controls"
+    "face     side"
+    "actions  actions";
+  /* 行距压到 sp-2：配合头像 150 与卡片上下内边距 10，把顶行高度压到与「当前任务」卡对齐 */
+  gap: var(--sp-2) var(--sp-4);
+}
 /* 容器放在外层卡上：容器查询不能样式化容器自身，而 .player-card 自身列向要随窄栏改 */
 .viewer-card { container-type: inline-size; }
-/* 头像左侧 + 搜索区右侧并排：搜索框 / 搜索按钮 / 上一个·下一个 都贴在头像右边 */
-.face-col { display: flex; align-items: center; gap: var(--sp-5); }
-.face { width: 168px; height: 168px; border-radius: var(--radius-xl); object-fit: cover; box-shadow: 0 0 0 1px var(--hairline-2), var(--shadow-2); }
+/* 搜索框与头像预览同列：列宽由 150px 头像定死，搜索框撑满列宽即与头像等宽 */
+.pc-search { grid-area: search; min-width: 0; }
+.pc-search .search { width: 100%; flex: none; min-width: 0; max-width: none; }
+/* 控件列：搜索按钮、上一个、下一个三等分剩余空间；
+   face-nav 整体占后 2/3，内部两个按钮再各占 1/3，中间计数 flex:none 不参与等分 */
+.pc-controls { grid-area: controls; display: flex; align-items: stretch; gap: var(--sp-3); }
+.pc-controls > .btn.sm { flex: 1 1 0; min-width: 0; }
+.pc-controls > .face-nav { flex: 2 1 0; min-width: 0; display: flex; gap: var(--sp-2); align-items: stretch; }
+.pc-controls > .face-nav > .btn.sm { flex: 1 1 0; min-width: 0; white-space: nowrap; }
+/* 头像框居中对齐到 150px 行高 */
+.pc-face { grid-area: face; display: flex; align-items: center; }
+.face { width: 150px; height: 150px; border-radius: var(--radius-xl); object-fit: cover; box-shadow: 0 0 0 1px var(--hairline-2), var(--shadow-2); }
 .face-empty {
-  width: 168px; height: 168px; border-radius: var(--radius-xl); border: 1px dashed var(--hairline-2);
+  width: 150px; height: 150px; border-radius: var(--radius-xl); border: 1px dashed var(--hairline-2);
   display: grid; place-items: center; color: var(--text-3); background: var(--bg-inset); font-size: var(--fs-md);
   padding: var(--sp-5); text-align: center;
 }
-/* 头像右侧搜索区（原映射路径文本的位置）：搜索框 + 搜索 + 上一个/下一个 竖排 */
-.face-side { flex: 1 1 150px; min-width: 0; max-width: 240px; display: flex; flex-direction: column; gap: var(--sp-3); }
-/* 复用工具条搜索框的外观：只取消服务工具条排布的 flex 打包属性（基准宽/上限），宽度交回容器 */
-.face-side > .search { flex: none; max-width: none; }
-/* 命中多个时的位置计数与前后切换：两枚按钮等分占满整行，计数（若显示）不参与伸缩 */
+/* 右列属性信息区：高度锁死等于头像框（150px），超出内容内部滚动
+   — 使本卡总高与存档资料工作台的上层卡对齐，下层名单预览拿到相同高度 */
+.pc-side { grid-area: side; min-width: 0; min-height: 0; overflow-y: auto; padding-right: var(--sp-2); }
+/* 命中切换导航：随控件列排布（按钮原宽不拉伸），对齐与折行由 .pc-controls 负责 */
 .face-nav { display: flex; align-items: center; gap: var(--sp-2); }
-.face-nav > .btn { flex: 1; }
 .face-nav > span { flex: none; }
-.player-info { flex: 1; min-width: 380px; display: flex; flex-direction: column; gap: var(--sp-6); }
-/* 头部只放姓名（搜索区已移到头像右侧）：整行可折行，姓名单行省略；
-   左侧留一点边距，不与卡片内边距贴死 */
-.player-head { display: flex; align-items: center; column-gap: var(--sp-6); row-gap: var(--sp-3); flex-wrap: wrap; margin-left: var(--sp-3); }
-.player-head h2 {
-  font-size: var(--fs-2xl); font-weight: var(--fw-bold); margin: 0; letter-spacing: .2px;
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-/* 窄栏（左栏 320，内容盒 ≈286）：整体改纵向堆叠，头像与搜索区同排且各自收窄。
-   【为什么显式改 column 而不靠 flex-wrap】min-width:0 会让右列缩进头像右侧的窄条里（不触发换行）。
-   用容器查询而非视口断点：同一 1280 窗口里本卡窄栏 286、堆叠后变全宽，视口断点区分不了 */
+.player-info { min-width: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
+/* 名字胶囊加粗：与其他胶囊同字号，仅字重加至 fw-bold，不再独占一行 */
+.meta.bold b { font-weight: var(--fw-bold); }
+/* 窄容器（≤360，如窄窗口下顶行双卡并排被压窄）：单列按 搜索框→控件→头像→信息→动作 纵堆。
+   用容器查询而非视口断点：同一视口宽度下本卡可能半宽也可能全宽（堆叠断点前后），视口断点区分不了 */
 @container (max-width: 360px) {
-  .player-card { flex-direction: column; gap: var(--sp-5); }
-  .face-col { align-items: flex-start; gap: var(--sp-4); }
+  .player-card {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-template-areas: "search" "controls" "face" "side" "actions";
+    gap: var(--sp-4);
+  }
   .face, .face-empty { width: 112px; height: 112px; }
-  .player-info { min-width: 0; }
+  /* 窄容器单列下：头像不再需要居中到固定行高，属性信息区不滚动 */
+  .pc-face { display: block; }
+  .pc-side { overflow-y: visible; padding-right: 0; }
+  /* 窄容器单列下：按钮仍三等分，gap 适当收小 */
+  .pc-controls { gap: var(--sp-2); }
+  .pc-controls > .face-nav { gap: var(--sp-2); }
+  .replace-actions { flex-wrap: wrap; }
+  .replace-actions > .btn { flex: 1 1 40%; }
 }
 /* 信息标签：归入胶囊族（与 tag-yes/no、chip 同形），按容器宽度自动折行 */
-.meta-row { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+.meta-row { display: flex; gap: var(--sp-2); flex-wrap: wrap; margin: 0; }
 .meta {
   display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--text-2);
   background: var(--bg-raised); border-radius: var(--radius-pill);
@@ -1062,11 +1128,9 @@ table.grid tbody tr:hover { background: var(--bg-raised); }
 .meta.accent, .meta.accent b { color: var(--accent); }
 /* 等宽标签：当前映射等路径类值，长路径可自然换行 */
 .meta.mono b { font-family: var(--mono); font-weight: var(--fw-medium); white-space: normal; word-break: break-all; }
-.replace-row { display: flex; gap: var(--sp-3); margin-top: auto; flex-wrap: wrap; align-items: center; }
-.replace-row .input-wrap { flex: 1; min-width: 160px; }
-/* 动作行：「指定替换 | 重掷替换 | 送生图 」三枚按钮等分占满一行，禁折行（折行即违背同一行诉求）；
-   内边距收一档（--sp-6 → --sp-4）：288 宽下三枚等分各约 90px，默认内边距会把 4 字文字挤溢出 */
-.replace-actions { display: flex; gap: var(--sp-3); margin-top: var(--sp-3); }
+/* 动作行：「选择头像 | 指定替换 | 重掷替换 | 送生图」四枚按钮等分占满一行；
+   内边距收一档（--sp-6 → --sp-4）：半宽卡下四枚等分仍窄，默认内边距会把文字挤溢出 */
+.replace-actions { grid-area: actions; display: flex; gap: var(--sp-3); }
 .replace-actions > .btn { flex: 1; min-width: 0; padding-inline: var(--sp-4); white-space: nowrap; }
 /* 「送生图」：已是数据源时主题色描边高亮 */
 .gen-src-btn.on { border-color: var(--accent); color: var(--accent); }

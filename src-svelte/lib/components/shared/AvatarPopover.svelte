@@ -45,6 +45,8 @@
   const cache = new Map<string, AvatarEntry>();
   let popToken = 0; // 每次打开自增，快速来回悬停时丢弃过期的异步回填
   let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+  // 气泡的锚（触发按钮）：只在定位重算时读，不需要响应式，因此用普通变量
+  let anchorEl: HTMLElement | null = null;
 
   /** 释放缓存里的全部 blob 并清空（blob URL 不随组件消失而回收，切组与卸载都得做） */
   function releaseCache() {
@@ -102,6 +104,7 @@
   /** 打开气泡：pin=false 悬停（移出即关）、pin=true 点击钉住；点已打开的同一气泡则取消钉住/关闭 */
   export async function open(key: string, el: HTMLElement, pin: boolean) {
     clearTimeout(hoverTimer);
+    anchorEl = el; // 定位锚：滚动/缩放期间靠它重算，气泡才跟得住头像
     if (pop?.key === key) {
       if (pin) {
         if (pop.pin) pop = null;
@@ -152,6 +155,41 @@
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+  });
+
+  // 气泡跟随锚点：位置在打开时算一次，之后表格滚动 / 窗口缩放都会让 fixed 坐标失效——
+  // 气泡会飘在旧位置，与头像错位。打开期间监听任意滚动容器（capture 才能收到 .table-scroll
+  // 这类内层滚动）与窗口 resize，用 rAF 合并同一帧内的多次事件，避免每滚一像素就量一次布局。
+  // 锚点已被卸载（翻页/换筛选）或整行滚出视口则直接关闭：留一个指着空处的气泡比关掉更糟。
+  $effect(() => {
+    if (!pop) return; // 关闭态不挂监听
+    const el = anchorEl;
+    if (!el) return;
+    let raf = 0;
+    const follow = () => {
+      raf = 0;
+      if (!pop) return;
+      const r = el.getBoundingClientRect();
+      const outside =
+        r.bottom < 0 || r.top > window.innerHeight || r.right < 0 || r.left > window.innerWidth;
+      if (!el.isConnected || outside) {
+        pop = null;
+        return;
+      }
+      const next = popPos(el);
+      pop.x = next.x;
+      pop.y = next.y;
+    };
+    const onMove = () => {
+      if (!raf) raf = requestAnimationFrame(follow);
+    };
+    window.addEventListener("scroll", onMove, { capture: true, passive: true });
+    window.addEventListener("resize", onMove, { passive: true });
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener("scroll", onMove, { capture: true });
+      window.removeEventListener("resize", onMove);
+    };
   });
 </script>
 

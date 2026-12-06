@@ -1,6 +1,11 @@
 /**
- * 本地分页骨架（名单预览 / 快照预览共用）：后端给出全量（换代时取一次，全量或流式分批皆可），
+ * 本地分页骨架（名单预览 / 快照预览共用）：数据由外部给出（快照一次给全量；名单由共享源逐批交付），
  * 分页/筛选/排序全在前端内存完成——翻页/搜索/排序/行数变化都不产生任何后端往返。
+ *
+ * 【两种数据源，二选一】
+ * - source：外部共享源（名单）。全量数组由外部单点持有、多个消费方共享同一份；本骨架**只读不复制**，
+ *   分页/筛选/排序照旧，全量在内存里只有一份。取数、换代、错误由外部负责（见 stores/roster.svelte.ts）。
+ * - fetch：一次取全（快照预览）。骨架自己发请求、自己管换代令牌与错误兜底。
  *
  * 【分工】组件持有搜索草稿（paged.searchDraft，输入框直接绑定）与筛选/排序状态；
  * 草稿经 commitSearch 提交为 paged.search（防抖 / 回车 / 清空 / 失焦），opts.select 读的是**已生效**的
@@ -13,20 +18,34 @@
  * 统一为 38px，常驻横滚条槽位由卡片底部留白抵消，行数不随横向溢出与否变化）。
  * ResizeObserver 只随高度变化重算——本地切片零成本。
  *
- * 【换代】resetKey 变化 → 复位 + 重取全量；令牌防乱序：晚到的旧响应不得覆盖新结果。
+ * 【换代】resetKey 变化 → 复位（回第 1 页、清搜索、作废在途响应）+ 重取全量；
+ * 令牌防乱序：晚到的旧响应不得覆盖新结果。source 模式下数据由外部重取，骨架只负责复位视图。
  *
  * 【为什么全量不进 $state】名单可达二十万行：放进响应式数组后，push、切片、整表过滤都会
  * 逐个建下标信号并惰性代理化对象，多批叠加足以把主线程按死。
  * 这里用普通数组持有数据本体，另用 version 这个 $state 作为唯一响应式信号：读 result 的 getter
  * 即订阅 version，派生（filtered/view）随批次落地重算，而数据本身零代理开销。
  */
+
+/**
+ * 外部数据源（共享名单等）：全量由外部单点持有、多个消费方共享同一份。
+ * 骨架只读不复制——分页/筛选/排序照旧，全量数组只有一份。
+ */
+export interface PagedSource<T> {
+  /** 当前全量（普通数组；外部每次内容变更换新引用）。null = 尚未取到。 */
+  rows: () => T[] | null;
+  /** 数据版本号：外部每次内容变更 +1（骨架靠它建立响应式依赖）。 */
+  revision: () => number;
+  /** 是否载入中（含逐批交付期间）：骨架据此把排序等重活推迟到载入完成后。 */
+  loading: () => boolean;
+}
+
 export interface PagedResourceOptions<T> {
-  /** 取全量（换代且门控放行时调用一次）。与 fetchStream 至少给一个；快照预览走这条全量通道。 */
+  /** 外部数据源：提供时骨架不取数，全量由外部唯一持有（见 stores/roster.svelte.ts）。
+   *  与 fetch 互斥：外部源自己管取数与换代，骨架只做视图派生。 */
+  source?: PagedSource<T>;
+  /** 取全量（换代且门控放行时调用一次）。与 source 互斥：快照预览走这条全量通道。 */
   fetch?: () => Promise<T[]>;
-  /** 流式取数：提供时优先于 fetch。每批到达即经 onBatch 交付，调用方不必等整份读完；
-   *  null = 已交付的批次作废（重新取数前的重置信号）。promise resolve 即流结束。
-   *  isStale 在换代后返回 true：数据源据此中断后续分块拉取，不再空跑整条流。 */
-  fetchStream?: (onBatch: (batch: T[] | null) => void, isStale: () => boolean) => Promise<void>;
   /** 换代键：变化即换代（复位 + 重新取全量）。 */
   resetKey: () => string | number;
   /** 载入门控：false 时不取数（快照侧 readable=false 的引导空态）。 */
@@ -39,14 +58,6 @@ export interface PagedResourceOptions<T> {
   select?: (items: T[]) => T[];
   /** 表格面板（恒渲染）。提供即开启「每页行数随面板高度自适应」。 */
   pane?: () => HTMLElement | undefined;
-  /** 数据落地后的回调（null = 已交付内容作废，累计派生量应清零）。
-   *  给「按批累计」类派生量用（如名单里球员/职员是否都在场）：组件不必在每个分块到达时
-   *  对十几万行的全量结果反复整表扫描。
-   *  两条通道都会调用，回调方不必区分取数方式：
-   *  - 流式：每批到达调一次；
-   *  - 全量：整份落地时调一次（把整份当一批）；
-   *  - 取数失败：先调 null 作废已交付内容，onError 给了兜底数据时再把它当一批调一次。 */
-  onBatchData?: (batch: T[] | null) => void;
 }
 
 /** 搜索防抖间隔：输入停顿这么久才把草稿提交为生效搜索词。
@@ -69,10 +80,16 @@ export class PagedResource<T> {
    * 这里用私有普通数组承载，靠 version 自增通知派生重算——读取本 getter 即订阅 version。
    */
   get result(): T[] | null {
+    const src = this.#opts.source;
+    if (src) {
+      // 外部源模式：订阅外部版本号——外部每次换新引用即 +1，派生随之重算。
+      void src.revision();
+      return src.rows();
+    }
     void this.version; // 订阅：派生/模板读 result 时会随版本号重算
     return this.#raw;
   }
-  /** 数据版本号：每批落地/清空时自增（全量结果的唯一响应式信号）。 */
+  /** 数据版本号：每次落地/清空时自增（取数通道下全量结果的唯一响应式信号）。 */
   version = $state(0);
   /**
    * 每页行数：由面板高度实测写入（#measure），**没有设计常量**。
@@ -80,10 +97,16 @@ export class PagedResource<T> {
    */
   pageSize = $state(0);
   /**
-   * 取数是否在途（含流式逐批交付期间）。供「流式期间先别做重活」的消费方判断：
+   * 取数是否在途（含逐批交付期间）。供「取数期间先别做重活」的消费方判断：
    * 排序、跨页统计这类 O(n log n)/O(n) 的工作放到载入完成后再跑一次，比每批都跑划算。
+   * source 模式下取数在外部，本值跟随外部源的 loading。
    */
-  loading = $state(false);
+  get loading(): boolean {
+    const src = this.#opts.source;
+    if (src) return src.loading();
+    return this.#loading;
+  }
+  #loading = $state(false);
 
   readonly #opts: PagedResourceOptions<T>;
   #raw: T[] | null = null; // 全量数据本体（普通数组，不建代理/信号；响应性由 version 表达）
@@ -94,8 +117,8 @@ export class PagedResource<T> {
   constructor(opts: PagedResourceOptions<T>, wiring?: { manual?: boolean }) {
     this.#opts = opts;
     // 数据源二选一：两个都缺时骨架只会永远空态，构造期就报出来（不是运行期静默无数据）
-    if (!opts.fetch && !opts.fetchStream) {
-      throw new Error('createPagedResource 需要 fetch 或 fetchStream 之一作为数据源');
+    if (!opts.fetch && !opts.source) {
+      throw new Error('createPagedResource 需要 fetch 或 source 之一作为数据源');
     }
     if (wiring?.manual) return;
     // 行数自适应：滚动盒 clientHeight 是浏览器布局后的实测值（工具条换行/横滚条占位都已扣除），
@@ -135,7 +158,7 @@ export class PagedResource<T> {
     // 页码越界回写：筛选/换代/窗口缩放后总页数会变少，view 里夹住的是**显示值**，
     // page 仍是旧值。不回写的话「下一页」会从越界页起步、把用户卡在空页上一格。
     // 写成 last 后条件不再成立，effect 自然收敛（不会自激）。
-    // 【载入中不夹】流式交付期间 total 还在涨，此刻的「越界」是暂时的；若夹掉，
+    // 【载入中不夹】逐批交付期间 total 还在涨，此刻的「越界」是暂时的；若夹掉，
     // 组件重挂时恢复的页码（store 里的第 N 页）会在数据到达前被清零，切台回来永远停在第 1 页。
     $effect(() => {
       if (this.loading || this.result === null) return;
@@ -232,7 +255,8 @@ export class PagedResource<T> {
     this.page = 0;
     this.search = '';
     this.searchDraft = '';
-    this.#setRaw(null);
+    // 外部源模式：全量归外部管，骨架不清（清了就与源脱节）；取数通道才清自己的副本。
+    if (!this.#opts.source) this.#setRaw(null);
     this.#token++;
     this.#opts.onReset?.();
   }
@@ -250,60 +274,22 @@ export class PagedResource<T> {
     this.version = ++this.#version;
   }
 
-  /** 取数有了确定结果（整份落地 / 失败兜底）：写入全量并通知回调。
-   *  失败时多调一次 null：此前流式交付过的批次已被整份替换，累计派生量不能继续按它们算。 */
-  #settle(next: T[] | null, failed: boolean): void {
-    this.#setRaw(next);
-    if (failed) this.#opts.onBatchData?.(null);
-    if (next !== null) this.#opts.onBatchData?.(next);
-  }
-
   /** 失败收尾：只在本次取数仍有效时落状态（过期的失败不落）。 */
   #fail(e: unknown, mine: number): void {
     if (mine !== this.#token) return;
-    this.#settle(this.#opts.onError ? this.#opts.onError(e) : null, true);
+    this.#setRaw(this.#opts.onError ? this.#opts.onError(e) : null);
   }
 
   async #load(): Promise<void> {
+    // 外部源模式：取数与换代都在外部（共享名单源），骨架不重复发请求。
+    if (this.#opts.source) return;
     if (this.#opts.shouldLoad?.() === false) return; // 门控：未就绪时不取数（快照侧引导空态）
     const mine = ++this.#token;
-    // 只由「本次仍有效」的取数落下 loading，过期的旧流不得把新一次的头收掉
+    // 只由「本次仍有效」的取数落下 loading，过期的旧请求不得把新一次的头收掉
     const stop = () => {
-      if (mine === this.#token) this.loading = false;
+      if (mine === this.#token) this.#loading = false;
     };
-    this.loading = true;
-    const stream = this.#opts.fetchStream;
-    if (stream) {
-      // 流式：先置空全量，此后每批到达即追加——首屏随首批就绪，不必等整份读完
-      this.#setRaw([]);
-      try {
-        await stream(
-          (batch) => {
-            if (mine !== this.#token) return; // 期间换代：旧流后续批次不得写回
-            if (batch === null) {
-              this.#setRaw([]);
-              this.#opts.onBatchData?.(null); // 已交付批次的累计派生量一并作废
-              return;
-            }
-            // 【整批替换，不原地 push】filtered 的零拷贝快路会把结果数组原样交回；
-            // 原地追加会让派生值引用不变，Svelte 判定「没变化」，下游 view 永远不重算。
-            // 【首批 slice()】不直接持有数据源交来的数组：那是调用方的对象，若它复用自己的缓冲
-            // 继续写下一批，界面里的数据会跟着悄悄变。slice 只是一次指针拷贝。
-            // 【concat 的代价】每批 O(n)，累计 O(n²/批大小)：8192 分批、20 万行约百万级指针拷贝，
-            // 可接受；若把 PLAYERS_CHUNK_LIMIT 调到很小，这里会明显变慢，届时改分块数组 + 视图层拼接。
-            this.#raw = this.#raw === null || this.#raw.length === 0 ? batch.slice() : this.#raw.concat(batch);
-            this.#bumpVersion(); // 每批只通知一次（不是每行）
-            this.#opts.onBatchData?.(batch);
-          },
-          () => mine !== this.#token, // 换代即告知数据源停止后续拉取
-        );
-      } catch (e) {
-        this.#fail(e, mine);
-      } finally {
-        stop();
-      }
-      return;
-    }
+    this.#loading = true;
     const fetch = this.#opts.fetch;
     if (!fetch) {
       stop();
@@ -318,7 +304,7 @@ export class PagedResource<T> {
       return;
     }
     if (mine !== this.#token) return; // 期间又换代：整份作废
-    this.#settle(got, false);
+    this.#setRaw(got);
     stop();
   }
 }

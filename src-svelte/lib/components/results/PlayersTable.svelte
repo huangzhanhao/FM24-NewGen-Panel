@@ -1,11 +1,11 @@
-<!-- PlayersTable · 名单预览表格：分页、搜索、点表头排序；后端分块流式给全量（每块到达即追加显示），分页/筛选/排序都在前端
+<!-- PlayersTable · 名单预览表格：分页、搜索、点表头排序；全量名单来自共享源（每批到达即追加显示），分页/筛选/排序都在前端
      可读判据与快照预览同款：后端名单缓存未填上（既没「扫描RTF」也没跑过替换）时
      不渲染工具条（搜索框/筛选/分页器），只留引导空态 -->
 <script lang="ts">
-  import { api } from "../../services/api";
   import { showError } from "../../ui/dialog"; // 查询失败要弹窗，否则 rejection 被静默吞掉
   import { message } from "@tauri-apps/plugin-dialog"; // 「加入队列」成功提示（与 ImageAiPanel 保存同款）
   import { appStore, basedValue, filterPlayers, personKindGroup, resetRosterView, rowFormatOf, tip } from "../../stores/app.svelte";
+  import { rosterStore, useRoster, useRosterError } from "../../stores/roster.svelte"; // 名单全量共享源（与单人替换卡同一份）
   import { ui } from "../../stores/ui.svelte"; // 「送生图」要切到 AI 生成头像工作台
   import {
     enqueuePlayers,
@@ -51,13 +51,19 @@
   // 置真有两处（扫描RTF 成功 / 替换成功）；切档、切组、换名单导致作用域变化时由 store 作废
   const readable = $derived(appStore.rosterReady);
 
-  // ---- 本地分页骨架：后端分块流式给全量（换代时起一条流），搜索/随机人筛选/排序/翻页都在前端内存完成 ----------------
+  // ---- 名单全量：共享源订阅 -------------------------------------------------------------------------------------
+  // 名单不再由本组件自己拉流：全量由 rosterStore 唯一持有（单人替换卡读同一份），
+  // 本组件只订阅——一条流、一个数组，全局不存在第二份十几万行名单。
+  useRoster(); // 换代自动重取 + 卸载自动释放（引用计数，最后一个使用者离开即回收全量）
+  useRosterError((e) => void showError(e)); // 读取失败弹窗：共享源只报一次，谁先取到谁弹
+
+  // ---- 本地分页骨架：数据来自共享源（换代由外部管），搜索/随机人筛选/排序/翻页都在前端内存完成 ----------------
   //      select 读组件本地状态（搜索词/筛选/排序），变化只重算 view，不产生任何请求
   //      （显式标注 paged 类型：select 闭包引用 paged，否则 TS 判定循环推断）
   let paneEl = $state<HTMLElement | undefined>(undefined);
   const paged: PagedResource<PlayerRecord> = createPagedResource<PlayerRecord>({
-    // 流式：每块到达即追加进 result，首屏不必等 20 万行全部聚合（长任务随之切碎）
-    fetchStream: (onBatch, isStale) => api.queryPlayersStream(onBatch, isStale),
+    // 外部共享源：骨架不取数、不复制，全量由 rosterStore 唯一持有（见 stores/roster.svelte.ts）
+    source: rosterStore.source,
     resetKey: () => appStore.rosterVersion,
     pane: () => paneEl, // 每页行数随面板高度自适应（无行数常量）
     onReset: () => {
@@ -66,28 +72,7 @@
       newgenFilter = "any"; // 随机人筛选也复位到「任意」，新名单保持自然顺序看起
       resetRosterView(); // 视图过滤同样复位：新名单从「全部」看起
       extCols = true;    // 两个工作台都默认展开拓展列（统一）
-      hasPlayer = false; // 混合名单判定随换代重算（按批累计，见上）
-      hasStaff = false;
-      hasDetailedAny = false; // 列集合同样随换代重算
-      hasGenderAny = false;
       avatars.clear(); // 旧名单的头像路径与缩略图一并作废回收（新名单的图在装载 effect 里重取）
-    },
-    // 每批落地即累计类别与列集合：只扫新到的这一块，四类都命中后提前退出；不再对全量反复整表扫描
-    onBatchData: (batch) => {
-      if (batch === null) {
-        hasPlayer = false;
-        hasStaff = false;
-        hasDetailedAny = false;
-        hasGenderAny = false;
-        return;
-      }
-      for (const r of batch) {
-        if (personKindGroup(r) === "player") hasPlayer = true;
-        else hasStaff = true;
-        if (r.detailed) hasDetailedAny = true;
-        if (r.detailed?.gender) hasGenderAny = true;
-        if (hasPlayer && hasStaff && hasDetailedAny && hasGenderAny) break;
-      }
     },
     select: (rows) => {
       let out = rows;
@@ -129,10 +114,6 @@
       }
       return out;
     },
-    onError: (e) => {
-      showError(e);
-      return [];
-    },
   });
 
   // ---- 视图态持久化（与 appStore.rosterViewState 双向同步） ---------------------------------------------------------
@@ -162,15 +143,10 @@
 
   // 混合名单判定：按缓存记录的人员类别（kind）派生，不按 formatCode——.fm 混合名单
   // 也是 extPlayer，只有两类记录都在场才渲染「球员/职员」视图切换（RTF 单格式名单自动隐藏）
-  // 【按批累计】不在 derived 里对全量 result 反复 some()：流式追加时每个分块都会重算，
-  // 十几万行 × 几十个分块 = 反复整表扫描（旧实现还会把每个对象惰性代理化），是读取卡顿的一大来源。
-  let hasPlayer = $state(false);
-  let hasStaff = $state(false);
-  // 列集合同样按批累计：只看当前页会让混合名单翻页时表头与列数跳动（有的页有 detailed/gender，
-  // 有的页没有）。累计后列集合在整个名单生命周期内稳定。
-  let hasDetailedAny = $state(false);
-  let hasGenderAny = $state(false);
-  const mixedRoster = $derived(hasPlayer && hasStaff);
+  // 【按批累计】特征由共享源在收流时累计（不在本组件对全量 result 反复 some()）：
+  // 流式追加时每个分块都会重算 derived，十几万行 × 几十个分块 = 反复整表扫描，
+  // 是读取卡顿的一大来源；共享源只扫新到的那一批，四类都命中即提前退出。
+  const mixedRoster = $derived(rosterStore.hasPlayer && rosterStore.hasStaff);
 
   // 第 15 列在混合名单下的局部口径（Q7）：表头随视图三态切换，单元格按行的人员类别取值；
   // RTF 单格式名单仍走 appStore.basedLabel/basedValue 全局单点（本组件不反向驱动全局 getter）
@@ -205,9 +181,9 @@
   }
 
   // 是否含详细信息：整份名单任一条有 detailed 就额外渲染那几列（按批累计，避免翻页时列跳动）
-  const hasDetailed = $derived(hasDetailedAny);
+  const hasDetailed = $derived(rosterStore.hasDetailed);
   // 性别列：整份名单任一条带性别（拓展职员/新版拓展球员）才渲染，无性别字段时不占位
-  const hasGender = $derived(hasGenderAny);
+  const hasGender = $derived(rosterStore.hasGender);
 
   /** 随机人列的标签配色：中文名单值为「是/否」，英文名单兼容 Yes/No；其余值原样显示不着色 */
   function newgenCls(v: string) {

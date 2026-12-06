@@ -1678,7 +1678,7 @@ LogDrawer（左滑）/ Modal / Lightbox / Popover 浮于布局外
 HelpWindow：独立 OS 窗口（可拖到主窗口外，不参与本布局）</pre>
   <ul>
     <li>根布局：<code>grid-template-columns:248px minmax(0,1fr); grid-template-rows:1fr auto; height:100vh</code>；主列必须 <code>minmax(0,1fr)</code>，宽度约束链（content/card/card-body/table-pane/table-scroll 全补 <code>min-width:0</code>）保证宽表首次挂载不撑破网格。</li>
-    <li>TopNav 的<strong>当前台</strong>（chip 高亮，可自由跳转）与<strong>该做哪一步</strong>（连接线点亮 + 四态状态点 normal/running/blocked/failed，派生自 <code>stores/status.svelte.ts</code>）各表达一件事；状态点绝不禁用 chip。③ chip 挂队列待跑+在跑数角标，右回显始终是<strong>激活档</strong>作用域（档名 · 组短名）。</li>
+    <li>TopNav 的<strong>当前台</strong>（chip 高亮，可自由跳转）与<strong>该做哪一步</strong>（连接线点亮 + 四态状态点 normal/running/blocked/failed，派生自 <code>components/layout/TopNav.svelte</code> 顶部的模块脚本）各表达一件事；状态点绝不禁用 chip。③ chip 挂队列待跑+在跑数角标，右回显始终是<strong>激活档</strong>作用域（档名 · 组短名）。</li>
     <li>替换台 <code>.wb-write</code>：顶行 grid <code>1fr 2fr</code> 并排「替换执行卡 + 单人替换卡」，行高由 <code>--task-min-h:290</code> 兜底；名单卡作为 <code>.content</code> 的直接子项吃剩余高度（<code>flex:1</code>），&lt;1100 双卡上下堆叠。</li>
     <li><strong>名单卡单实例</strong>：<code>RosterSnapshotTabs</code> 只在 <code>ui.workbench !== 'ai'</code> 时渲染一份，存档台↔替换台切换不销毁重建——名单流不重拉、页码/搜索/排序/滚动现场原样保留；列集两工作台完全一致，无工作台特例。</li>
     <li>AI 台：全宽 <code>.conn-bar</code> 配置条 + <code>.wb-grid</code>（左 minmax(300px,340px)：SourcePlayerCard + QueueDock；右弹性：GenSettingsCard + sticky CTA + ResultGallery）；页面层统一滚动。</li>
@@ -1944,7 +1944,7 @@ HelpWindow：独立 OS 窗口（可拖到主窗口外，不参与本布局）</p
       <p><strong>单人卡重构</strong>：grid <code>150px | 1fr</code> 三行（搜索·控件 / 头像·属性 / 动作整行）；UID 等宽胶囊排首、姓名加粗次之；选图不再占输入框，动作四钮等分一行；写盘期间目标冻结（uid + 档 + 组），搜索/翻页/选图全锁。</p>
       <p><strong>名单卡单实例</strong>：<code>RosterSnapshotTabs</code> 只在 <code>ui.workbench !== 'ai'</code> 时渲染一份，存档台↔替换台不重建；页码/搜索/排序/拓展列/滚动位置统一落 <code>appStore.rosterViewState</code>；dense 列集取消，两工作台统一 20 列、拓展列默认展开。</p>
       <p><strong>密度与令牌</strong>：<code>--table-row-h</code> 40 → 38、新增 <code>--table-head-h</code>（表头独立令牌，分页公式现读）；新增 <code>--task-min-h</code> / <code>--setup-status-h</code> / <code>--roster-chrome-h</code> / <code>--roster-min-h</code>（≈417px，稳定 7 行）；任务卡内边距统一 10/16、子项 gap 2 + margin 2。</p>
-      <p><strong>四态工作台点</strong>：判据单点移至 <code>stores/status.svelte.ts</code>（normal / running / blocked / failed），TopNav 只做四态 → 颜色的映射；队列收尾自动替换期间 <code>queueAutoReplacing</code> 一并计入 busy，避免路径设置与写盘撞车。</p>
+      <p><strong>四态工作台点</strong>：判据单点放在 <code>components/layout/TopNav.svelte</code> 的模块脚本（normal / running / blocked / failed），TopNav 只做四态 → 颜色的映射；队列收尾自动替换期间 <code>queueAutoReplacing</code> 一并计入 busy，避免路径设置与写盘撞车。</p>
       <p><strong>侧栏</strong>：新建 Profile / 关联目录由图标按钮改为文本小按钮（No Profile 空态升 primary CTA）；组项标 RTF / FM 两枚来源点；删除改竖排「删除」贴右缘；规则配置 / 国籍对照表迁入新增的「全局配置」区。</p>
       <p><strong>帮助改独立窗口</strong>：<code>helpWindow.ts</code> + <code>HelpWindow.svelte</code> / <code>HelpPanelBody.svelte</code>，用 <code>WebviewWindow</code> 开真实 OS 窗口（label <code>help</code>），可拖到主窗口外；已存在则聚焦并切页签，主窗口关闭时一并关闭。</p>
       <p><strong>写入安全</strong>：全自动批次收尾一次性写盘并加写锁；单人替换 / 重掷 / 保存并替换都带（档, 组）由后端在锁内比对，不一致直接拒绝；保存并替换弹窗显示作用域三件套与本次备份开关。</p>
@@ -1967,7 +1967,7 @@ HelpWindow：独立 OS 窗口（可拖到主窗口外，不参与本布局）</p
     <tr><td><code>components/help/HelpPanel.svelte</code>、<code>lib/help.ts</code></td><td>B5+/B6</td><td>帮助正文与三语条目；B6 起拆为 <code>HelpWindow.svelte</code>（窗口壳）+ <code>HelpPanelBody.svelte</code>（正文），由 <code>helpWindow.ts</code> 开独立 OS 窗口</td></tr>
     <tr><td><code>lib/rules.ts</code></td><td>B5+</td><td>规则文档解析/序列化/健康检查抽取（20 个导出，RuleEditor 消费）</td></tr>
     <tr><td><code>lib/ui/generatedImageSave.ts</code></td><td>B5+</td><td>生成图另存为共用动作（画廊与队列坞单点）</td></tr>
-    <tr><td><code>stores/status.svelte.ts</code></td><td>B6</td><td>三工作台四态判据单点（workbenchStatus，同时读 app / imageai 两个 store）</td></tr>
+    <tr><td><code>components/layout/TopNav.svelte</code>（模块脚本）</td><td>B6</td><td>三工作台四态判据单点（workbenchStatus，同时读 app / imageai 两个 store；原独立 status 模块已并回）</td></tr>
     <tr><td><code>components/setup/SetupCard.svelte</code></td><td>B6</td><td>5 条路径行 + 名单来源 seg3 + 定高状态区；<code>xmlRow</code> snippet 供两行 config.xml 共用；规则/国籍入口迁出</td></tr>
     <tr><td><code>components/replace/PlayerViewer.svelte</code></td><td>B6</td><td>150px 网格重排、四动作钮、写盘冻结；预览现场提升到 <code>appStore.viewer</code>（切台不丢）</td></tr>
     <tr><td><code>components/results/RosterSnapshotTabs.svelte</code>、<code>PlayersTable.svelte</code></td><td>B6</td><td>单实例复用（切台不重建）、<code>rosterViewState</code> 持久化、dense 取消、拓展列默认开</td></tr>

@@ -1,26 +1,26 @@
 <!-- PlayerViewer · 单人预览/替换：搜索一名球员看其头像与资料，或选一张新图单独替换
      常驻替换台顶行（批量卡右侧并排），预览现场提升到 appStore.viewer，切工作台不丢预览。
-     roster / face 保持组件局部：前者由 rosterVersion 驱动重取，后者绑定 blob 生命周期 -->
+     face 保持组件局部（绑定 blob 生命周期）；名单全量改由共享源 rosterStore 持有，
+     与「名单预览」表读同一份数组（见 stores/roster.svelte.ts） -->
 <script lang="ts">
   import { open, message } from "@tauri-apps/plugin-dialog";
+  import { untrack } from "svelte";
   import { api } from "../../services/api";
   import { createAvatarBlobs } from "../../avatarBlobs.svelte";
   import { showError } from "../../ui/dialog";
   import { t } from "../../text";
   import { appStore, basedValue, filterPlayers, refreshAfterMappingWrite, tip } from "../../stores/app.svelte";
+  import { rosterStore, useRoster, useRosterError } from "../../stores/roster.svelte"; // 名单全量共享源
   import { ui } from "../../stores/ui.svelte";
   import { imageaiStore, setSourcePlayer } from "../../stores/imageai.svelte";
   import Icon from "../../ui/Icon.svelte";
-  import type { PlayerRecord } from "../../types";
 
   const FACE = "face"; // 单人只有一张图：加载器里的固定 key
 
   // 预览现场状态全部提升到 appStore.viewer（纯视图态），
   // 切工作台时组件虽然会被销毁，但 store 里的状态不会丢，重挂载后直接读回来。
-  // 大对象/资源绑定（roster 名单、face blob 加载器）不进 store，保持组件局部。
+  // 大对象/资源绑定（face blob 加载器）不进 store，保持组件局部（销毁时回收 blob URL）。
   const face = createAvatarBlobs(); // 本卡头像的 blob 账，回收由加载器代管
-  // 整份名单（后端一次给全量，与名单预览同一份数据源）：搜索在本地做，不打后端。
-  let roster = $state.raw<PlayerRecord[] | null>(null);
 
   // 组件重挂载时：store 里可能已有 preview（切工作台不丢），但 face 加载器是新建的空实例，
   // 需要根据 imagePath 重建 blob URL；imagePath 变化时（loadPreview 写入新预览）同样要刷新 blob。
@@ -42,45 +42,29 @@
    *  否则 A 的请求还在路上，用户翻到 B，成功提示与刷新就会指向 B（实际写的是 A）。 */
   const locked = $derived(busy || writing);
 
-  // 名单全量：扫描RTF / 替换收尾（rosterVersion）后重取；取不到就留空，搜索退回按 UID 直查。
-  // 取数走流式接口（与名单预览同一实现），在这里攒成整份——本卡搜索要一次性在本地过全量。
-  // 换代令牌：切档/切组可能连续两次 bump rosterVersion，两条流并发时后完成者不得覆盖新结果；
-  // 流是几十块的异步序列，没有令牌这个窗口会被拉长到整条流跑完。
-  let rosterToken = 0;
+  // 名单全量：由共享源唯一持有（与「名单预览」表读同一份数组，全局只有一份十几万行）。
+  // 本卡不再自己拉流——换代（rosterVersion）由共享源自动重取，本卡只在搜索时读它。
+  useRoster(); // 换代重取 + 卸载释放引用（引用计数，最后一个使用者离开才回收全量）
+  useRosterError((e) => {
+    // 取不到就留空，搜索退回按 UID 直查；但不能静默降级，否则用户分不清是读取失败还是真没这个人。
+    appStore.viewer.matches = [];
+    appStore.viewer.matchIdx = 0;
+    void showError(e);
+  });
+
+  // 新名单落地：把命中的 UID 收窄到新名单里还在的那些（跨档后旧命中可能已不存在），
+  // 而不是一律清空——用户重取期间刚搜过的结果不该无声消失。
+  // 读 settledRows（最近一次完整落地的那份）而非渐进名单：重取期间它仍是旧代完整名单，
+  // 相当于旧实现的「不提前清空旧名单」。
   $effect(() => {
-    void appStore.rosterVersion;
-    const mine = ++rosterToken;
-    // 【不提前清空旧名单】重取是几十批的异步流：一换代就把 roster 置 null，等于「切档后到新名单
-    // 落地之间」的搜索全部无结果（旧实现就是这样）。这里让旧数据留到新数据到位再整体换掉。
-    const acc: PlayerRecord[] = [];
-    api
-      .queryPlayersStream(
-        (batch) => {
-          if (mine !== rosterToken) return; // 旧代数据一律丢弃
-          if (batch === null) acc.length = 0; // 名单重新取数：清掉已攒批次
-          else for (const r of batch) acc.push(r);
-        },
-        () => mine !== rosterToken, // 换代后让数据源停止后续分块
-      )
-      .then(() => {
-        if (mine !== rosterToken) return;
-        roster = acc;
-        // 新名单落地：把命中的 UID 收窄到新名单里还在的那些（跨档后旧命中可能已不存在），
-        // 而不是一律清空——用户重取期间刚搜过的结果不该无声消失。
-        if (appStore.viewer.matches.length > 0) {
-          const alive = new Set(acc.map((r) => r.uid));
-          appStore.viewer.matches = appStore.viewer.matches.filter((u) => alive.has(u));
-          if (appStore.viewer.matchIdx >= appStore.viewer.matches.length) appStore.viewer.matchIdx = 0;
-        }
-      })
-      .catch((e) => {
-        if (mine !== rosterToken) return;
-        roster = [];
-        appStore.viewer.matches = [];
-        appStore.viewer.matchIdx = 0;
-        // 不能静默降级为空数组：否则用户看到「搜不到人」，分不清是读取失败还是真没这个人。
-        void showError(e);
-      });
+    const rows = rosterStore.settledRows; // 订阅落地代数
+    if (!rows) return;
+    untrack(() => {
+      if (appStore.viewer.matches.length === 0) return;
+      const alive = new Set(rows.map((r) => r.uid));
+      appStore.viewer.matches = appStore.viewer.matches.filter((u) => alive.has(u));
+      if (appStore.viewer.matchIdx >= appStore.viewer.matches.length) appStore.viewer.matchIdx = 0;
+    });
   });
 
   // 请求令牌：preview_player 是同步命令，缓存未命中时要重解析档景（15 万行、秒级），响应顺序不可控；
@@ -119,7 +103,8 @@
     const word = appStore.viewer.query.trim();
     if (!word) return;
     // 命中口径 = store 的 filterPlayers（与「名单预览」同一份实现）
-    const rows = roster ?? [];
+    // 读完整落地的那份：拿半份名单搜会漏命中（渐进交付期间 settledRows 仍是上一代完整名单）
+    const rows = rosterStore.settledRows ?? [];
     const hits = filterPlayers(rows, word);
     const target = hits.length ? hits[0].uid : word;
     // >1：只在命中集内翻（保留按国家/俱乐部筛出的子集语义）；≤1：用整份名单兜底导航

@@ -10,6 +10,7 @@
   import { t } from "../../text"; // 全局文案常量
   import { showError } from "../../ui/dialog";
   import { createPagedResource, type PagedResource } from "../../ui/pagedResource.svelte"; // 本地分页骨架
+  import { buildRowKeys } from "../../ui/rowKeys"; // 行身份键（重复 UID 时区分行）
   import Icon from "../../ui/Icon.svelte";
   import TablePager from "./TablePager.svelte"; // 分页器（与名单预览共用）
   import AvatarThumb from "../shared/AvatarThumb.svelte"; // 头像缩略图 + 放大气泡（与名单预览共用）
@@ -87,24 +88,42 @@
     ss.newgenFilter = newgenFilter;
   });
 
+  // ---- 行身份：UID 不足以区分行（config.xml 里同一个 to 可以有多条 from）-----------------------------------------
+  // 身份分两级，各管一件事，不再混用同一把键：
+  //  · rowKey（行身份）：承载资源——图片路径、缩略图、气泡，重复 UID 的两行各看各的图（此前按 uid 存，
+  //    后解析的那条会覆盖前一条，两行显示同一张图）；
+  //  · uid（球员身份）：承载业务——勾选、入队。同一球员的两条映射勾一条即勾这个球员，
+  //    入队按 UID 去重，不会为同一球员生成两遍，也与名单预览的勾选键天然一致。
+  // rowKey 取「首现 = uid，重复 = uid#n」：无重复（绝大多数快照）时与 uid 完全相同，不改变任何既有行为。
+  const rowKeyOf = $derived(buildRowKeys(paged.result, (e) => e.uid));
+  /** 取某条快照条目的行身份（WeakMap 命中即行键；理论兜底回 uid）。 */
+  const keyOf = (e: SnapshotEntry) => rowKeyOf.get(e) ?? e.uid;
+
   // ---- 勾选列与「加入队列」（与名单预览同口径：全选跨页、提交按全部筛选结果中勾选行） -------------------------------
   // 快照条目只有 uid（无姓名），入队前需按 uid 回填姓名；查不到的条目以 uid 代替姓名展示。
-  const filteredUids = $derived(paged.filtered.map((e) => e.uid));
-  const selectedCount = $derived(
-    filteredUids.filter((uid) => imageaiStore.selectedInTable[uid]).length,
-  );
-  const allSelected = $derived(
-    filteredUids.length > 0 && filteredUids.every((uid) => imageaiStore.selectedInTable[uid]),
-  );
-  const someSelected = $derived(filteredUids.some((uid) => imageaiStore.selectedInTable[uid]));
+  // 【一次遍历出三个值 + 无勾选短路】与名单预览的 selectionStats 同款：不再为全部筛选行派生一份 uid 数组
+  // 再 filter/every/some 各扫一遍；勾选稀疏，一个都没选时直接短路（大快照下每次重算都省一次全量遍历）。
+  const selectionStats = $derived.by(() => {
+    if (imageaiStore.selectedCount === 0) return { selected: 0, all: false, some: false };
+    const filtered = paged.filtered;
+    let selected = 0;
+    for (const e of filtered) if (imageaiStore.selectedInTable[e.uid]) selected += 1;
+    return { selected, all: filtered.length > 0 && selected === filtered.length, some: selected > 0 };
+  });
+  const selectedCount = $derived(selectionStats.selected);
+  const allSelected = $derived(selectionStats.all);
+  const someSelected = $derived(selectionStats.some);
 
   function onPageAll(v: boolean) {
-    toggleSelectPage(filteredUids, v);
+    toggleSelectPage(paged.filtered.map((e) => e.uid), v);
   }
 
   /** 把勾选的快照条目加入批量生成队列：先按 uid 回填姓名，再组装入队。 */
   async function onEnqueue() {
-    const uids = filteredUids.filter((uid) => imageaiStore.selectedInTable[uid]);
+    // 按 UID 去重：同一球员的多条映射勾中是同一个球员，只入队一次（否则会为同一人排两遍生图）
+    const uids = [
+      ...new Set(paged.filtered.filter((e) => imageaiStore.selectedInTable[e.uid]).map((e) => e.uid)),
+    ];
     if (uids.length === 0) return;
     let nameByUid: Record<string, string> = {};
     try {
@@ -122,7 +141,7 @@
     }
   }
 
-  // 当前页条目的实际图片路径（按页向后端批量解析；找到图 → 绝对路径，找不到 → 无键）
+  // 当前页条目的实际图片路径（按页向后端批量解析；键 = 行身份 rowKey，重复 UID 不串图）
   let imgPaths = $state<Record<string, string>>({});
   let resolveToken = 0;
   async function loadPaths(entries: SnapshotEntry[]) {
@@ -133,7 +152,8 @@
       const wanted: Record<string, string> = {};
       entries.forEach((e, i) => {
         const p = got[i];
-        if (p) wanted[e.uid] = p; // 包内找不到图片的条目不发请求，留无图占位
+        // 按行键存：重复 UID 的两行各留自己的路径（按 uid 存会互相覆盖，两行显示同一张图）
+        if (p) wanted[keyOf(e)] = p; // 包内找不到图片的条目不发请求，留无图占位
       });
       imgPaths = wanted;
       void blobs.load(wanted); // 把本页头像路径交给共用 blob 加载器（就绪一张出现一张）
@@ -223,26 +243,26 @@
           </tr>
         </thead>
         <tbody>
-          <!-- 以行索引为键：快照里可能出现重复 UID，UID 作键会撞键 -->
-          {#each paged.view.items as { uid, relPath }, i (i)}
+          <!-- 行键 = 行身份（rowKey）：同一 UID 的多条映射各有自己的键，翻页/筛选后 DOM 也能复用正确的行 -->
+          {#each paged.view.items as e (keyOf(e))}
             <tr>
               <td class="c sel-col">
                 <input
                   type="checkbox"
-                  aria-label={t.gen.queue.selectPlayerAria(uid)}
-                  checked={!!imageaiStore.selectedInTable[uid]}
-                  onchange={(e) => toggleSelect(uid, e.currentTarget.checked)}
+                  aria-label={t.gen.queue.selectPlayerAria(e.uid)}
+                  checked={!!imageaiStore.selectedInTable[e.uid]}
+                  onchange={(ev) => toggleSelect(e.uid, ev.currentTarget.checked)}
                 />
               </td>
-              <td class="mono">{uid}</td>
-              <td class="mono path" use:tip={relPath}>{relPath}</td>
+              <td class="mono">{e.uid}</td>
+              <td class="mono path" use:tip={e.relPath}>{e.relPath}</td>
               <td>
                 <!-- 缩略图 + 悬停/点击放大气泡：加载与交互都在共用组件里（与名单预览头像列同款）；
-                     path 来自本页批量解析结果（imgPaths），包内找不到图的条目无键 → 无图占位 -->
+                     路径/缩略图按行键取（重复 UID 不串图），气泡的展示文案仍用 uid -->
                 <AvatarThumb
-                  itemKey={uid}
-                  url={blobs.urls[uid]}
-                  path={imgPaths[uid]}
+                  itemKey={e.uid}
+                  url={blobs.urls[keyOf(e)]}
+                  path={imgPaths[keyOf(e)]}
                   groupKey={imgDir}
                   placeholder={t.snapshot.noImage}
                 />

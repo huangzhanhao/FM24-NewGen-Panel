@@ -5,12 +5,54 @@
      【关键分离】当前台 = 用户选择（chip 高亮，可自由跳转）；该做哪一步 = 派生
      （连接线点亮 + 状态点变色）。两者各表达一件事，不打架：即使停在 ③AI 生成头像，
      若 ① 还没备齐，①② 之间的连接线不会点亮、① 的状态点仍是琥珀 -->
-<script lang="ts">
-  import { appStore, tip } from '../../stores/app.svelte';
-  import { imageaiStore } from '../../stores/imageai.svelte';
-  import { ui } from '../../stores/ui.svelte';
+<script module lang="ts">
+  // 工作台四态：顶栏状态圆点的判据（原为独立 stores/status.svelte.ts，现按职能并回本组件）。
+  // 为什么放组件而不放 store 层：它只服务这一处，且两个 store 都放不下——ui 处于
+  // app → text.ts → ui 这条链的末端，反向 import 会把链闭合成环（imageai 顶层的 onScopeReset
+  // 会在 app 初始化未完时撞 TDZ）；app 反过来 import imageai 是同一个环的另一头。
+  // 写成模块脚本而不是实例脚本：判据是纯函数，放在模块级才能被 TopNav.status.test.ts 直接 import。
+  // 注意：这里 import 的 store 供实例脚本共用，实例脚本不得重复声明同名 import。
+  import { appStore } from '../../stores/app.svelte';
+  import { imageaiStore, writeBusy } from '../../stores/imageai.svelte';
   import type { Workbench } from '../../stores/ui.svelte';
-  import { workbenchStatus, type WorkbenchStatus } from '../../stores/status.svelte';
+
+  /** 工作台四态（不新增中间态，也不允许组件自造名字）：
+   *  normal=前置齐备可开工；running=有任务在跑；blocked=缺前置条件；failed=上次操作失败待处理。 */
+  export type WorkbenchStatus = 'normal' | 'running' | 'blocked' | 'failed';
+
+  /** AI 台就绪判据：模型已选 + Key 已设（本地 ComfyUI 免 Key）+ 名单缓存非空。 */
+  export function aiReady(): boolean {
+    const modelSet = !!imageaiStore.model;
+    const keySet =
+      imageaiStore.provider?.kind === 'localcomfyui' || !!imageaiStore.keysSet[imageaiStore.providerId];
+    return modelSet && keySet && appStore.rosterCacheReady;
+  }
+
+  /** 单个工作台的四态。顺序即优先级：正在跑 > 刚失败 > 是否就绪。 */
+  export function workbenchStatus(id: Workbench): WorkbenchStatus {
+    if (id === 'archive') {
+      // 归档台的「进行中」= 写盘或名单扫描/完整性检查（轻量任务通道）
+      if (writeBusy() || appStore.taskRunning) return 'running';
+      return appStore.archiveReady ? 'normal' : 'blocked';
+    }
+    if (id === 'replace') {
+      if (writeBusy()) return 'running';
+      // 替换失败后停在 failed，直到下一次成功替换把它翻回 normal
+      if (appStore.lastResult === 'failed') return 'failed';
+      return appStore.replaceReady ? 'normal' : 'blocked';
+    }
+    if (imageaiStore.generating || imageaiStore.queueRunning || imageaiStore.queueAutoReplacing) {
+      return 'running';
+    }
+    // 本批有失败条目：仍需用户处理（重试或移除），按失败呈现而不是「就绪」
+    if ((imageaiStore.queueFinished?.failed ?? 0) > 0) return 'failed';
+    return aiReady() ? 'normal' : 'blocked';
+  }
+</script>
+
+<script lang="ts">
+  import { tip } from '../../stores/app.svelte';
+  import { ui } from '../../stores/ui.svelte';
   import { t } from '../../text';
 
   /** 三台定义：顺序即主流程顺序（备料 → 替换 → 可选 AI 生图）。
@@ -21,7 +63,7 @@
     { id: 'ai' },
   ];
 
-  /** 四态判据单点在 stores/status.svelte.ts（要同时读两个 store，放进组件会各写一份）。
+  /** 四态判据见文件顶部的模块脚本（要同时读两个 store，放进组件实例脚本就没法单测）。
    *  running = 该台有任务在跑；failed = 上次操作失败；blocked = 缺前置条件；normal = 可开工。 */
   const states = $derived(items.map((it) => workbenchStatus(it.id)));
 

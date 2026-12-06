@@ -1,17 +1,23 @@
 /** 四态派生（07 §12.2-1）：顶栏圆点与「就绪 / 进行中 / 受阻 / 失败」的唯一判据。
- *  改动 status.svelte.ts 的优先级、或 aiReady 的「本地 ComfyUI 免 Key」分支前先看这里。
+ *  判据实现在 components/layout/TopNav.svelte 的模块脚本里（只服务顶栏，见该文件顶部说明）。
+ *  改动其优先级、或 aiReady 的「本地 ComfyUI 免 Key」分支前先看这里。
  *  纯函数：只读两个 store 的 getter，不碰 DOM，也不需要 jsdom。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-// app.svelte.ts / imageai.svelte.ts 顶层有 Tauri listen / invoke 的模块副作用；判据本身不碰它们。
-const { invoke, listen } = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
+// app / imageai / ui 顶层都有 Tauri（listen / invoke / emitTo）与 localStorage 的模块副作用；
+// 判据本身不碰它们。ui 还要 emitTo，一并做成空函数，避免 mock 工厂缺字段。
+const { invoke, listen, emitTo } = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  listen: vi.fn(),
+  emitTo: vi.fn(),
+}));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
-vi.mock('@tauri-apps/api/event', () => ({ listen }));
+vi.mock('@tauri-apps/api/event', () => ({ listen, emitTo }));
 
-import { appStore } from './app.svelte';
-import { imageaiStore } from './imageai.svelte';
-import { aiReady, workbenchStatus } from './status.svelte';
-import type { AppSnapshot, ImageConfig, IntegrityResult } from '../types';
+import { appStore } from '../../stores/app.svelte';
+import { imageaiStore } from '../../stores/imageai.svelte';
+import { aiReady, workbenchStatus } from './TopNav.svelte';
+import type { AppSnapshot, ImageConfig, IntegrityResult } from '../../types';
 
 const GROUP = 'C:/pack';
 

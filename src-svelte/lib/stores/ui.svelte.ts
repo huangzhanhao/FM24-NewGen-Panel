@@ -1,8 +1,12 @@
 /**
- * 跨组件 UI 状态：日志抽屉开关、深/浅主题等（与业务数据无关的界面状态）。
+ * 跨组件 UI 状态：日志抽屉开关、深/浅主题、当前工作台等（与业务数据无关的界面状态）。
  *
  * 文件名必须带 .svelte：Svelte 5 约定在组件外的 .ts 里使用 $state 等 rune 时，
  * 只有 .svelte.ts 会被编译器按响应式源码处理，普通 .ts 不行。
+ *
+ * 【顶层约束】本文件处于 app.svelte → text.ts → 本文件 这条导入链的末端，
+ * 因此不要在这里 import appStore / imageaiStore：那会把链闭合成环，imageai 顶层的
+ * onScopeReset 会在 app 初始化未完时访问尚未赋值的变量（TDZ）。
  */
 import { emitTo } from '@tauri-apps/api/event';
 

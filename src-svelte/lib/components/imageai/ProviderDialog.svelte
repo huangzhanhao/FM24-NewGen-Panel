@@ -542,7 +542,7 @@
                     <div class="m-head">
                       <button
                         type="button"
-                        class="m-toggle"
+                        class="icon-btn sm"
                         aria-expanded={expandedIdx === i}
                         use:tip={t.gen.modelCapToggle}
                         onclick={() => toggleCaps(i)}
@@ -556,7 +556,7 @@
                         aria-label={t.gen.modelNamePlaceholder}
                       />
                       <button
-                        class="icon-btn m-del"
+                        class="icon-btn danger sm"
                         use:tip={t.gen.removeModelTitle}
                         aria-label={t.gen.removeModelTitle}
                         onclick={() => removeModel(i)}
@@ -802,29 +802,15 @@
     gap: var(--sp-2);
     padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-1);
   }
-  .m-toggle {
-    flex: none;
-    width: 22px;
-    height: 22px;
-    display: grid;
-    place-items: center;
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--text-3);
-    cursor: pointer;
-    border-radius: var(--radius-sm);
-    transition: color var(--dur-fast) var(--ease-out);
-  }
-  .m-toggle:hover {
+  /* 模型行的启用开关：几何走全局 .icon-btn.sm（20px 方钮），
+     本处只保留「悬停变主色文本」与不收缩布局这两条局部差异 */
+  .icon-btn.sm:hover:not(:disabled) {
     color: var(--text-1);
+    background: none;
   }
   .m-head input {
     flex: 1;
     min-width: 0;
-  }
-  .m-del {
-    flex: none;
   }
   .m-add {
     align-self: flex-start;

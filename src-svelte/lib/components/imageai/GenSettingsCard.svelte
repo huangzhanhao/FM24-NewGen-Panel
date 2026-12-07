@@ -6,8 +6,8 @@
      左缘：**盒型元素**（模板栏 / 文本域 / 画幅盒）外沿贴卡内容边 16px；**纯文字行**（正文标题 /
      负向条 / 调用方式 / 尺寸提示）缩进 --sp-4 落到 26px（= 文本域内文左缘）。画幅盒是盒不是文字，
      必须与文本域外沿齐平；画幅帧只在盒内居中缩放，不参与对齐。
-     两个文本域的高度只由 rows 定（行高 = --fs-md 13px × 1.65 = 21.45px，上下 padding 与描边共 18px）：
-     正文 4 行 ≈ 104px（`resize: vertical` 可拖高）、负向 2 行 = 61px。
+     两个文本域的高度只由 rows 定（行高 = --fs-md 14px × 1.65 = 23.1px，上下 padding 与描边共 18px）：
+     正文 4 行 ≈ 110px（`resize: vertical` 可拖高）、负向 2 行 ≈ 64px。
      状态除 sizeCustomMode/sizeW/sizeH 等纯 UI 态外全部住在 imageaiStore；
      手动确认模式下选中队列行时，这张卡的原表单被「借」给那一行（参数由 store 灌入，控件原样复用），
      卡缘转为橙/绿描边，卡底「确认」把当前表单值写回队列（仅手动确认模式渲染）——
@@ -402,7 +402,7 @@
       }}
     ></textarea>
     {#if rerollUid}
-      <button type="button" class="reroll-btn" use:tip={t.gen.rerollPromptTitle} onclick={onReroll}>
+      <button type="button" class="pill-btn xs reroll-btn" use:tip={t.gen.rerollPromptTitle} onclick={onReroll}>
         {t.gen.rerollPrompt}
       </button>
     {/if}
@@ -745,7 +745,7 @@
     <!-- 手动确认模式且正借用某行时才渲染（全自动/单张生成不出现、不占位）：
          核对完当场确认，写回的是表单当前值。已确认后按钮仍可点——期间再改过参数的话
          绿框已被冒泡清回橙（见 onCardEdited），需再点一次确认才写回。 -->
-    <button class="btn queue-confirm" onclick={() => void onConfirmQueue()}>
+    <button class="btn w-full" onclick={() => void onConfirmQueue()}>
       {editConfirmed ? t.gen.queue.confirmedBtn : t.gen.queue.confirmBtn}
     </button>
   {/if}
@@ -816,11 +816,6 @@
   .pcard.borrow-confirmed {
     outline: 1px solid var(--ok);
     outline-offset: -1px;
-  }
-  /* 卡底确认按钮：盒型元素贴卡内容边（与文本域同宽），仅借用态渲染、不占位 */
-  .queue-confirm {
-    display: block;
-    width: 100%;
   }
   /* 手动模式但还没选中行：一行 --fs-xs 引导，贴在本卡表单上方（与下方文字行同一条左缘） */
   .queue-edit-hint {
@@ -908,21 +903,14 @@
   .prompt-wrap {
     position: relative;
   }
+  /* 几何已由全局 .pill-btn.xs 接管；此处只保留浮层定位与「静默→强调」的配色差异 */
   .reroll-btn {
     position: absolute;
     right: var(--sp-2);
     bottom: var(--sp-2);
-    padding: var(--pill-padding-y) var(--pill-padding-x-sm);
-    border-radius: var(--radius-pill);
-    border: 1px solid var(--hairline);
+    border-color: var(--hairline);
     background: var(--bg-surface);
-    font-size: var(--fs-xs);
     color: var(--text-2);
-    white-space: nowrap;
-    cursor: pointer;
-    transition:
-      color var(--dur-fast) var(--ease-out),
-      border-color var(--dur-fast) var(--ease-out);
   }
   .reroll-btn:hover {
     color: var(--accent);

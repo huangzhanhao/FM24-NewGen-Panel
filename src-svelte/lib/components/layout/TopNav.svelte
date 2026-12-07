@@ -119,7 +119,7 @@
       <li>
         <!-- 状态点只表达就绪度，**绝不因此禁用 chip**：点进去才知道差哪一项，禁用等于把用户锁在外面 -->
         <button
-          class="wb"
+          class="pill-btn wb"
           class:current={ui.workbench === it.id}
           aria-current={ui.workbench === it.id ? 'page' : undefined}
           onclick={() => (ui.workbench = it.id)}

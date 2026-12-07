@@ -813,7 +813,7 @@
               {/each}
             </div>
           </div>
-          <span class="rule-path mono">{filePath}</span>
+          <span class="rule-path mono">{t.ruleEditor.overview.appDataPath}{filePath}</span>
         </div>
         <div class="modal-actions rule-actions">
           {#if notice}<span class="notice small">{notice}</span>{/if}
@@ -851,7 +851,7 @@
         <nav class="rule-nav" aria-label={t.ruleEditor.editorAria}>
           {#each navItems as item (item.id)}
             <button
-              class="nav-btn"
+              class="list-item nav-btn"
               class:active={section === item.id}
               onclick={() => goSection(item.id)}
             >
@@ -944,7 +944,7 @@
                 </div>
 
                 <p class="overview-file muted small">
-                  {t.ruleEditor.overview.fileLabel}：<span class="mono">{filePath}</span>
+                  {t.ruleEditor.overview.fileLabel}：<span class="mono">{t.ruleEditor.overview.appDataPath}{filePath}</span>
                 </p>
               {:else if section === "folders"}
                 <div class="section-toolbar">
@@ -989,7 +989,7 @@
                         <span class="mono folder-name">{folder}</span>
                         <span class="folder-use" use:tip={t.ruleEditor.folders.used(used)}>{used}</span>
                         <button
-                          class="tag-x"
+                          class="icon-btn xs tag-x"
                           onclick={() => removeFolder(folder)}
                           use:tip={t.ruleEditor.folders.removeHint}
                           aria-label={t.ruleEditor.folders.removeHint}
@@ -1118,7 +1118,7 @@
                           <span class="code-badge">{code}</span>
                           <span class="code-card-title">{t.ruleEditor.codeRules.codeLabel(code)}</span>
                           <button
-                            class="icon-btn danger"
+                            class="icon-btn danger sm"
                             onclick={() => removeCodeRule(code)}
                             use:tip={t.ruleEditor.codeRules.deleteHint}
                             aria-label={t.ruleEditor.codeRules.deleteHint}
@@ -1156,7 +1156,7 @@
                                     <Icon name="chevronDown" size={12} />
                                   </button>
                                   <button
-                                    class="icon-btn danger"
+                                    class="icon-btn danger sm"
                                     onclick={() => removePrefer(code, i)}
                                     use:tip={t.ruleEditor.codeRules.removeDir}
                                     aria-label={t.ruleEditor.codeRules.removeDir}
@@ -1259,7 +1259,7 @@
                     <div class="block-items">
                       {#each blockRows as row (row.key)}
                         <button
-                          class="block-item"
+                          class="list-item sm block-item"
                           class:active={selectedBlock === row.key}
                           onclick={() => (selectedBlock = row.key)}
                         >
@@ -1283,7 +1283,7 @@
                         <span class="muted small">{t.ruleEditor.blocks.count(raceCodeCount(currentBlock), RACE_CODES.length)}</span>
                         {#if selectedBlock !== "_DEFAULT_"}
                           <button
-                            class="btn sm danger block-delete"
+                            class="btn sm danger ml-auto"
                             onclick={() => deleteBlock(selectedBlock)}
                             use:tip={t.ruleEditor.blocks.deleteBlockHint}
                           >
@@ -1308,7 +1308,7 @@
                               <span class="code-badge">{code}</span>
                               {#if rule === undefined}
                                 <span class="muted small rule-missing-text">{t.ruleEditor.blocks.codeMissing}</span>
-                                <button class="btn sm rule-add-btn" onclick={() => setRuleKind(selectedBlock, code, "default")}>
+                                <button class="btn sm ml-auto" onclick={() => setRuleKind(selectedBlock, code, "default")}>
                                   <Icon name="plus" size={12} /> {t.ruleEditor.blocks.addRuleBtn}
                                 </button>
                               {:else}
@@ -1327,7 +1327,7 @@
                                   <option value="randomWithWeight">{t.ruleEditor.blocks.typeWeighted}</option>
                                 </select>
                                 <button
-                                  class="icon-btn danger rule-delete-btn"
+                                  class="icon-btn danger sm ml-auto"
                                   onclick={() => deleteRule(selectedBlock, code)}
                                   use:tip={t.ruleEditor.blocks.deleteRuleHint}
                                   aria-label={t.ruleEditor.blocks.deleteRuleHint}
@@ -1422,7 +1422,7 @@
                                           aria-label={t.ruleEditor.blocks.weightLabel}
                                         />
                                         <button
-                                          class="icon-btn danger"
+                                          class="icon-btn danger sm"
                                           disabled={data.ethnicities.length <= 1}
                                           onclick={() => removeWeightedRow(selectedBlock, code, i)}
                                           use:tip={t.ruleEditor.blocks.removeItem}
@@ -1485,7 +1485,7 @@
                     <div class="setting-title">{t.ruleEditor.settings.fallbackLabel}</div>
                     <div class="choice-row">
                       <button
-                        class="choice"
+                        class="list-item col choice"
                         class:active={(s3.Fallback ?? "random") === "random"}
                         onclick={() => setFallbackMode("random")}
                       >
@@ -1493,7 +1493,7 @@
                         <span class="choice-desc">{t.ruleEditor.settings.fallbackRandomHint}</span>
                       </button>
                       <button
-                        class="choice"
+                        class="list-item col choice"
                         class:active={s3.Fallback === "skip"}
                         onclick={() => setFallbackMode("skip")}
                       >
@@ -1581,7 +1581,7 @@
     flex-wrap: wrap;
   }
   .rule-title {
-    font-size: var(--fs-xl);
+    font-size: var(--fs-lg);
     font-weight: var(--fw-semibold);
     color: var(--text-1);
   }
@@ -1621,17 +1621,8 @@
     flex-direction: column;
     gap: 2px;
   }
+  /* 几何已由全局 .list-item 接管；此处只保留悬停底色用发丝线而非浮起面 */
   .nav-btn {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-3);
-    width: 100%;
-    padding: var(--sp-2) var(--sp-3);
-    border: 1px solid transparent;
-    border-radius: var(--radius-md);
-    background: none;
-    color: var(--text-2);
-    font-size: var(--fs-md);
     text-align: left;
     cursor: pointer;
     transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out),
@@ -1955,17 +1946,12 @@
   .folder-tag.in-use .folder-use {
     color: var(--accent);
   }
+  /* 标签内的迷你叉：几何走全局 .icon-btn.xs（16px 方钮），本处只保留语义色 */
   .tag-x {
-    display: grid;
-    place-items: center;
-    padding: 2px;
-    border: none;
-    border-radius: var(--radius-sm);
+    padding: 0;
     background: none;
-    color: var(--text-3);
-    cursor: pointer;
   }
-  .tag-x:hover {
+  .tag-x:hover:not(:disabled) {
     color: var(--danger);
     background: var(--danger-soft);
   }
@@ -2028,7 +2014,7 @@
   }
   .mini-pager .btn {
     min-height: var(--control-h-sm);
-    padding: 3px var(--sp-2);
+    padding: 2px var(--sp-2);
   }
 
   /* ===================== 标准二：种族码卡片 ======================================================================= */
@@ -2140,16 +2126,8 @@
   .prefer-row.bad .prefer-dir {
     color: var(--danger);
   }
-  .icon-btn {
-    display: grid;
-    place-items: center;
-    padding: 2px;
-    border: none;
-    border-radius: var(--radius-sm);
-    background: none;
-    color: var(--text-3);
-    cursor: pointer;
-  }
+  /* 局部 .icon-btn：几何已由全局 .icon-btn 家族接管，
+     此处只保留本组件的两条差异——禁用态更弱、悬停底色用发丝线而非浮起面 */
   .icon-btn:hover:not(:disabled) {
     color: var(--text-1);
     background: var(--hairline);
@@ -2186,17 +2164,9 @@
     gap: 2px;
     margin: 0 calc(-1 * var(--sp-2));
   }
+  /* 几何已由全局 .list-item 接管；此处只保留更紧的横向内边距与发丝线悬停底 */
   .block-item {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    width: 100%;
     padding: var(--sp-2) var(--sp-2);
-    border: 1px solid transparent;
-    border-radius: var(--radius-md);
-    background: none;
-    color: var(--text-2);
-    font-size: var(--fs-sm);
     text-align: left;
     cursor: pointer;
   }
@@ -2271,9 +2241,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .block-delete {
-    margin-left: auto;
-  }
   .block-desc {
     margin: 0 0 var(--sp-2);
     color: var(--text-3);
@@ -2308,15 +2275,9 @@
     flex: 1;
     min-width: 0;
   }
-  .rule-add-btn {
-    margin-left: auto;
-  }
   .rule-type-select {
     width: 144px;
     flex-shrink: 0;
-  }
-  .rule-delete-btn {
-    margin-left: auto;
   }
   .rule-hint {
     margin: var(--sp-2) 0 0;
@@ -2425,17 +2386,11 @@
     gap: var(--sp-3);
     margin-top: var(--sp-3);
   }
+  /* 几何已由全局 .list-item 接管；此处保留「卡片式」差异：实底 + 实描边 + 更宽内边距 */
   .choice {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-1);
     padding: var(--sp-3);
-    border: 1px solid var(--hairline-2);
-    border-radius: var(--radius-md);
+    border-color: var(--hairline-2);
     background: var(--bg-surface);
-    text-align: left;
-    cursor: pointer;
-    color: var(--text-2);
   }
   .choice:hover:not(.active) {
     border-color: var(--hairline-3);

@@ -102,24 +102,22 @@
 
 <div class="card">
   <div class="card-title">{t.replace.cardTitle}</div>
-  <div class="path-row two">
+  <div class="field-row">
     <span class="row-label">{t.replace.modeLabel}</span>
-    <div class="mode-line">
-      <div class="seg3" role="group" aria-label={t.replace.modeLabel}>
-        {#each t.replace.modes as m}
-          <button
-            class:active={mode === m.value}
-            aria-pressed={mode === m.value}
-            onclick={() => (mode = m.value)}
-            disabled={busy}>{m.label}</button
-          >
-        {/each}
-      </div>
-      <span class="muted small">{modeDesc}</span>
+    <div class="seg3" role="group" aria-label={t.replace.modeLabel}>
+      {#each t.replace.modes as m}
+        <button
+          class:active={mode === m.value}
+          aria-pressed={mode === m.value}
+          onclick={() => (mode = m.value)}
+          disabled={busy}>{m.label}</button
+        >
+      {/each}
     </div>
+    <span class="field-note muted small">{modeDesc}</span>
   </div>
   <!-- 选项开关：底层仍是 input checkbox + bind:checked（键盘/读屏语义不变），外观由 .switch/.track 皮肤化 -->
-  <div class="path-row two">
+  <div class="field-row">
     <span class="row-label">{t.replace.optionsLabel}</span>
     <div class="opt-line">
       <label class="switch">
@@ -179,71 +177,52 @@
 </div>
 
 <style>
-  /* 本卡是容器查询参照（container-type 只作用于本组件的这张卡）：替换台顶行并排时每卡约半宽，
-     表单行横铺；窄窗口下容器 ≤360 时纵向堆叠。视口断点区分不了容器宽度，故窄栏规则必须走容器查询；
-     下方 900px 视口断点管的是另一件事（窄窗口下面板级堆叠），两级并存、语义不同 */
-  .card {
-    container-type: inline-size;
-  }
+  /* 本卡不再设容器查询：字段行改由 flex-wrap 自己决定谁换行——
+     标签与分段控件同排，只有说明文字先掉行；不再有「一窄就整行竖排」的分支，
+     视口/容器两套断点因此一并删除，少一处要同步的宽度阈值 */
 
-  /* 模式行：分段控件基准宽 320（可收缩），右侧说明文字占用余宽（窄屏自动收缩） */
-  .mode-line {
+  /* 字段行：标签与控件始终同排——标签 flex:none 不挤压、分段控件按内容取宽；
+     只有说明文字（.field-note）的 flex-basis 最小，宽度不够时它先整段换到下一行。
+     标签列不再固定 78px：短标签「模式：」不该白占分段控件 32 像素的横向预算。
+     行距 row-gap 只在发生换行时占位，单排时不改变卡内节奏 */
+  .field-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--sp-6);
+    column-gap: var(--sp-4);
+    row-gap: var(--sp-2);
     min-width: 0;
   }
-  .mode-line .seg3 {
-    flex: 0 1 320px;
+  .field-row .row-label {
+    flex: none;
+    white-space: nowrap;
+    color: var(--text-2);
+  }
+  /* 分段控件按内容取宽；整行过窄时它自己换到下一行，不压扁三颗按钮 */
+  .field-row .seg3 {
+    flex: 0 1 auto;
+    max-width: 100%;
+  }
+  /* 模式说明：flex-basis 取自身内容宽（auto）——行内放得下时跟在按钮组右侧，
+     放不下就整段落到下一行（而不是被压成窄条、在按钮旁边卷成三行）。
+     落行后由 flex-grow 占满整行，仍是一行；再窄才在行内折行 */
+  .field-note {
+    flex: 1 1 auto;
+    min-width: 0;
   }
   /* 选项行：三个开关同一行（优先缩减边距而非折行）；实在放不下才 wrap 兜底 */
   .opt-line {
+    flex: 1 1 auto;
+    min-width: 0;
     display: flex;
     flex-wrap: wrap;
     gap: var(--sp-2) var(--sp-4);
   }
   .opt-line .switch { gap: var(--sp-2); }
 
-  /* 等拉伸下本卡随顶行行高拉伸：CTA 沉到卡底，卡中不留悬空 */
-  .card { display: flex; flex-direction: column; }
-  .cta-row { margin-top: auto; }
-
-  /* 窄栏（容器 ≤360）：标签与控件纵向堆叠、分段控件占满整行；
-     置于基础规则之后——容器查询不加分值，同特异性时按源序取胜 */
-  @container (max-width: 360px) {
-    .path-row.two {
-      grid-template-columns: 1fr;
-      gap: var(--sp-2);
-    }
-    .path-row.two .row-label {
-      text-align: left;
-    }
-    .mode-line {
-      flex-direction: column;
-      align-items: stretch;
-      gap: var(--sp-2);
-    }
-    .mode-line .seg3 {
-      flex: 1 1 auto;
-    }
-  }
-
-  /* 窄屏（窗口 ≤900px）：模式行标签与分段控件纵向堆叠，分段占满整行，说明文字自然落在下方 */
-  @media (max-width: 900px) {
-    .path-row.two {
-      grid-template-columns: 1fr;
-      gap: var(--sp-2);
-    }
-    .path-row.two .row-label {
-      text-align: left;
-    }
-    .mode-line {
-      flex-direction: column;
-      align-items: stretch;
-      gap: var(--sp-2);
-    }
-    .mode-line .seg3 {
-      flex: 1 1 auto;
-    }
-  }
+  /* CTA 整行向下吸附：卡被顶行拉伸时，多余高度沉在「选项 ↔ 按钮」之间，
+     使本卡主操作行与右侧单人卡的动作行齐平（app.css 的 .cta-row 里 margin-top:auto 承担）。
+     取消按钮定宽 92px：宽度是本面板的局部排版需求，用消费处的局部类表达，
+     不进全局按钮族（全局只保留尺寸与语义两类修饰符） */
+  .cta-row .btn.cancel { width: 92px; }
 </style>

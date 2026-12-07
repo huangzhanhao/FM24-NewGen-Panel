@@ -82,7 +82,7 @@
   .num {
     flex: 1;
     min-width: 0;
-    /* 与两侧按钮同高：显式锁标准控件高，避免继承输入框 7px 纵向 padding 后高出 30px */
+    /* 与两侧按钮同高：显式锁标准控件高，避免继承输入框的纵向内边距后高出 30px */
     height: var(--control-h);
     text-align: center;
     font-family: var(--mono);

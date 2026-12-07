@@ -268,7 +268,7 @@
     <div class="lb-dialog" role="dialog" aria-modal="true" aria-label={t.gen.viewLarge}>
       <img src={lightboxUrl} alt={t.gen.previewAlt} />
       <button
-        class="icon-btn lb-close"
+        class="icon-btn lg lb-close"
         use:tip={t.gen.closePreview}
         onclick={() => (lightboxUrl = null)}
       >
@@ -548,12 +548,11 @@
     border-radius: var(--radius-md);
     box-shadow: var(--shadow-pop);
   }
+  /* 浮层关闭钮：几何走全局 .icon-btn.lg（32px 方钮），本处只保留浮层定位与高对比配色 */
   .lb-close {
     position: absolute;
     top: -12px;
     right: -12px;
-    width: 32px;
-    height: 32px;
     border-color: var(--on-media-hairline);
     background: var(--on-media-surface);
     color: var(--on-media-strong);

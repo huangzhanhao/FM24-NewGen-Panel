@@ -1,7 +1,7 @@
 <!-- NationalityEditor · 国籍对照表编辑对话框：在应用内调整/新增/删除「三字码 ↔ 各语言国籍全称」映射。
      一行 = 一条映射（同码同语言可以有多条全称/别名）；码与全称分开维护：
      只填三字码即登记一个「只有码、暂无全称」的条目（该码本身仍是合法国籍值）。
-     保存时后端统一校验并原子写回 data/nationalities.json，成功后立即生效
+     保存时后端统一校验并原子写回应用数据目录下的 data/nationalities.json，成功后立即生效
      （下一次扫描/替换/提示词预览无需重启）。 -->
 <script lang="ts">
   import { ask } from "@tauri-apps/plugin-dialog";
@@ -295,7 +295,7 @@
               <span class="pill">
                 {code}
                 <button
-                  class="pill-x"
+                  class="icon-btn xs pill-x"
                   onclick={() => removeCode(code)}
                   use:tip={t.nationalityEditor.removeCodeHint}
                   aria-label={t.nationalityEditor.removeCodeHint}
@@ -436,24 +436,16 @@
     gap: var(--sp-2);
     margin-bottom: var(--sp-3);
   }
-  /* 胶囊内的删除按钮：只去背，字色随胶囊，尺寸不撑高胶囊行 */
+  /* 胶囊内的删除按钮：几何走全局 .icon-btn.xs（16px 方钮），
+     本处只保留「只去背、字色随胶囊、尺寸不撑高胶囊行」这三条局部差异 */
   .pill-x {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 14px;
-    height: 14px;
-    padding: 0;
-    border: none;
-    border-radius: var(--radius-circle);
     background: transparent;
     color: inherit;
     font-size: var(--fs-xs);
     line-height: 1;
-    cursor: pointer;
     opacity: 0.6;
   }
-  .pill-x:hover {
+  .pill-x:hover:not(:disabled) {
     opacity: 1;
     background: var(--bg-raised);
   }

@@ -75,13 +75,19 @@
   --font-sans: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
   --mono: "Cascadia Code", "Cascadia Mono", Consolas, monospace; /* 【命名偏差】同类项宜为 --font-mono（改名即改引用，故保留） */
 
-  /* ---- ⑨ 字号尺度（行高随行） ------------------------------------------------------------------------------------ */
+  /* ---- ⑨ 字号尺度（行高随行） ------------------------------------------------------------------------------------
+     四档，每档职责唯一，不再有「介于两档之间」的过渡档：
+       xs 11  最小说明（侧栏副行 / 时间戳 / 提示）
+       sm 12  次要文字（小按钮 .btn.sm、胶囊、表头、行内说明）
+       md 14  基准：正文 / 输入框 / 标准按钮 .btn / 表格单元 / 开关与标签
+       lg 16  标题档：卡片标题、对话框标题、帮助文档标题、规则编辑器标题、球员名
+     【合计只有这四档】原 --fs-xl(18) 与 --fs-2xl(21) 已并入 lg；要更大的字号属于「数值展示」
+     而非排版层级（如规则编辑器 .stat-value 28px 的统计大数），由消费处自行声明。 */
   --fs-xs: 11px;
   --fs-sm: 12px;
-  --fs-md: 13px;   /* 基准 */
-  --fs-lg: 15px;
-  --fs-xl: 18px;   /* 【疑似未引用】当前最大字号用 --fs-2xl，本档无消费 */
-  --fs-2xl: 21px;
+  --fs-md: 14px;   /* 基准 */
+  --fs-lg: 16px;   /* 标题档：.card-title / .pcard-h > span / .seg-tabs button 与对话框标题、
+                      帮助文档标题、规则编辑器标题、数字步进器、球员名共用 */
 
   /* ---- ⑩ 字重 ---------------------------------------------------------------------------------------------------- */
   --fw-medium: 500;
@@ -99,6 +105,17 @@
   --sp-8: 24px;
   --sp-9: 32px;    /* 【疑似未引用】当前最大间距用 --sp-8，本档无消费 */
 
+  /* 【间距分层】数字不多，但每一档都有职责，不可互相替代（判据是「谁和谁之间」）：
+       纵向段间距  6  (.card 的 gap / .table-pane 的 gap)  卡内直接子项之间，唯一来源
+       行内主轴   10  (.field-row / .table-toolbar)    语义不同的两块：标签↔控件↔说明
+       同类并列    8  (.cta-row / .pager / .card-title / .statusline)  同一动作族的兄弟
+       图形↔文字   6  (.switch 的轨道↔标签)            图形紧贴自己的文字
+       缝合        2  (.seg3)                          控件内部的物理缝，不参与排版节奏
+     【横向数字是换行阈值参数】可换行容器的 column-gap 直接决定换行点（批量替换卡模式行的
+     548px 阈值 = 卡内边距与边框 38 + 标签 + 两个 column-gap + 分段控件宽 160 + 说明文字宽；
+     .seg3 内边距 2 使整组宽 +2，阈值随之从 546 前移到 548）。
+     故横向 gap 不能当纯视觉微调：改完要复核卡高，且只允许 2px 粒度。 */
+
   /* ---- ⑫ 圆角尺度 ------------------------------------------------------------------------------------------------ */
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -114,46 +131,60 @@
   --pill-padding-x: 11px;
   --pill-padding-y-sm: 1px;
   --pill-padding-x-sm: var(--sp-4);
+  /* 表格行内布尔标签（是/否）的定高：--fs-md 14px 单倍行距的内容盒 14 < 22，定高后余量 4/4 均分。
+     定高 + 单倍行距让胶囊基线可预测，36px 行里才上下各 7px 精确居中
+     （不定高按内边距撑出 22 时基线度量会把胶囊顶高 0.75px，见 .tag-yes 注释） */
+  --tag-h: 22px;
 
   /* ---- ⑭ 角标（状态栏错误数 .badge / 工作台队列数 .wb-badge）：固定正方高 + 实心语义底 --------------------------- */
   --badge-size: 16px;
   --badge-fs: 10.5px; /* 【命名偏差】属字号家族，宜并入 --fs-*（半阶字号，见文件头约定 7） */
 
   /* ---- ⑮ 组件尺寸：通用控件高 → 表格行高 → 组件专属 -------------------------------------------------------------- */
+  /* 三档标准控件高：基准 30px（标准按钮/输入框/下拉）、小档 26px（小按钮）、迷你档 24px（行内链接钮）。
+     另有 .seg3 分段整组 32px（内按钮 26 + 2px 槽 + 边框，刻意比基准高 2，定义处有算式）。
+     【高度实底】控件高用 min-height 表达，但内容高度必须小于它，否则「内容 + 内边距 + 边框」
+     会撑出令牌值（14px 字号按 1.5 行高是 21px，加 4px 纵向内边距与 2px 边框 = 27px，
+     与 30 只剩 3px 余量：任一处内边距再加 2px，高度就不再由令牌而由内容决定）。
+     故控件内文字一律单倍行距（line-height: 1，内容 14px），
+     再配 2px 纵向内边距与 1px 边框：14 + 4 + 2 = 20px < 30px，由 min-height 兜到 30px。 */
   --control-h: 30px;
   --control-h-sm: 26px;
-  --control-h-xs: 24px; /* 嵌入式迷你控件（输入框内提交钮、行内链接钮） */
+  --control-h-xs: 24px; /* 行内链接式小按钮 */
   /* 表格行高：纵向内边距归零后由 tbody tr 高度固化，30px 头像与按钮都装得下。
      每页行数 = floor((.table-scroll 实测高 − 表头高) / 此值)（机制见 pagedResource.#measure） */
-  --table-row-h: 38px;
-  /* 表头、行高统一为 38px */
-  --table-head-h: 38px;
+  --table-row-h: 36px;
+  /* 表头、行高统一为 36px（两个令牌同值；保留独立令牌以便将来单点微调） */
+  --table-head-h: 36px;
   /* 上层「任务区」的统一最小高度（当前任务卡与替换台顶行双卡共用）。
-     统一卡内 padding 10/16、gap 2、直接子项 margin 2 后：
-       当前任务卡自然高 ≈289（4 条路径行 + 来源行 + 状态区）
-       替换台顶区自然高 ≈284（单人卡 150 头像行 + 动作行）
-     若仍取 280，存档台会被内容撑到 289、替换台停在 284，下层 flex:1 名单卡
-     就会分到不同剩余高度。取 290 让两边都由同一个下限决定，下层高度才一致。 */
-  --task-min-h: 290px;
+     卡内节奏统一为 padding 12/18 + gap 6 后（浏览器实测，标题 16px / 行盒 24）：
+       当前任务卡自然高 = 265（边框 2 + 内边距 24 + 标题 24 + 4 条路径行 30×4
+                              + 来源行 33 + 状态区 26 + 6 段 gap 36）
+       单人替换卡自然高 = 278（标题 24 + 搜索行 30 + 头像区 150 + CTA 30
+                              + 3 段 gap 18 + 内边距 24 + 边框 2）
+     两边自然高都 ≤ 280 → 都由同一个下限决定，下层名单卡分到的剩余高度才一致。
+     若取 270，存档台停在 265 而替换台停在 270，上沿不齐，
+     下层 flex:1 名单卡就会分到不同剩余高度。取 280 让两边都由同一个下限决定。 */
+  --task-min-h: 280px;
   /* 当前任务卡底部状态区的固定高度：无组引导 / 完整性结论都在区内，
      引导提示单行省略；高度锁死使提示出现或消失都不改变卡片总高 */
   --setup-status-h: 26px;
   /* 名单/快照卡的卡内固定开销（表头以外的部分）：按统一卡内节奏计算 ——
-     上下内边距 10+10 = 20，边框 2
-     Tab 行 ≈29，Tab 直接子项 margin 上下各 2
-     卡内 gap 2，card-body 直接子项 margin 上下各 2
-     工具条 30 + table-pane gap 2 + 表框 2 + 常驻横滚条 10
-     合计 105px */
+     上下内边距 12+12 = 24（.card 的 sp-5），边框 2
+     Tab 行 29（16px 标题行盒 24 + 下划线内边距 3 + 下边框 2；整数，不再按 29 取整）
+     Tab 与 card-body 之间的段间距 6（.card 的 gap 单点）
+     工具条 30 + 工具条↔表框 6（.table-pane 的 gap）+ 表框 2 + 常驻横滚条 10
+     合计 109px */
   --roster-chrome-h: calc(
-    var(--sp-4) + var(--sp-4) + 2px + 29px + 4px + 2px + 4px
-    + var(--control-h) + 2px + 2px + var(--scrollbar-size)
+    var(--sp-5) + var(--sp-5) + 2px + 29px + var(--sp-2)
+    + var(--control-h) + var(--sp-2) + 2px + var(--scrollbar-size)
   );
-  /* 名单/快照卡的最小高度：卡内开销 + 表头 + 7 行数据 + 8px 亚像素安全余量。
-     8px 余量吸收浏览器亚像素舍入，保证 pageSize 稳定算出 7。
-     合计 ≈ 105 + 38 + 7×38 + 8 = 417px —— 两个工作台共用，行数因此一致；
+  /* 名单/快照卡的最小高度：卡内开销 + 表头 + 7 行数据 + 7px 亚像素安全余量。
+     余量吸收浏览器亚像素舍入，保证 pageSize 稳定算出 7。
+     合计 109 + 36 + 7×36 + 7 = 404px —— 两个工作台共用，行数因此一致；
      空间富余时卡片仍被 flex 拉高，不是固定高度 */
   --roster-min-h: calc(
-    var(--roster-chrome-h) + var(--table-head-h) + 7 * var(--table-row-h) + 8px
+    var(--roster-chrome-h) + var(--table-head-h) + 7 * var(--table-row-h) + 7px
   );
   /* 全局滚动条厚度（纵横同值，classic 占位型）：表格底部横滚条常驻占位（见 .table-scroll） */
   --scrollbar-size: 10px;
@@ -282,7 +313,9 @@ select option { background: var(--bg-surface); color: var(--text-1); }
    ============================================================ */
 .app { display: grid; grid-template-columns: 248px minmax(0, 1fr); grid-template-rows: 1fr auto; height: 100vh; }
 /* 结果卡内表格行数由布局自适应（行高令牌见 :root，机制见 pagedResource.#measure） */
-.content { grid-column: 2; overflow-y: auto; padding: var(--sp-3) var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+/* 卡间纵向节奏 10（--sp-4）：与 .wb-write 的横向卡间距同值，两轴统一；
+   代价是卡间多 4px（替换台两处 gap 共 +4），名单卡由 412 降到 408，行数仍 7 */
+.content { grid-column: 2; overflow-y: auto; padding: var(--sp-3) var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
 @media (max-width: 1180px) {
   .app { grid-template-columns: 224px minmax(0, 1fr); }
 }
@@ -293,13 +326,13 @@ select option { background: var(--bg-surface); color: var(--text-1); }
 @media (max-height: 768px) {
   :root {
     --roster-min-h: calc(
-      var(--roster-chrome-h) + var(--table-head-h) + 4 * var(--table-row-h) + 8px
+      var(--roster-chrome-h) + var(--table-head-h) + 4 * var(--table-row-h) + 7px
     );
   }
 }
 @media (max-width: 900px) {
   .app { grid-template-columns: 200px minmax(0, 1fr); }
-  .content { padding: var(--sp-3) var(--sp-5); gap: var(--sp-3); }
+  .content { padding: var(--sp-3) var(--sp-5); gap: var(--sp-4); }
 }
 
 /* ============================================================
@@ -312,11 +345,40 @@ select option { background: var(--bg-surface); color: var(--text-1); }
   min-width: 0;
   display: grid; grid-template-columns: 1fr 2fr;
   gap: var(--sp-4);
-  min-height: var(--task-min-h);   /* 与当前任务卡共用同一下限（290），两边上层高度相等 */
+  min-height: var(--task-min-h);   /* 与当前任务卡共用同一下限（280），两边上层高度相等 */
+  /* flex:none —— 不许被挤压缩高。
+     .content 是定高 flex 列且 overflow-y:auto：窗口不够高时，默认 flex-shrink:1 会把本行
+     压到 min-height 280，而格内两张卡的自然高（窄栏单人卡纵排后 ≈400）并不会跟着变小，
+     行内内容于是溢出到下面的名单卡上（重叠）。锁死不收缩，超高一律交给 .content 滚动 */
+  flex: none;
 }
-/* <1100：双卡上下堆叠（仍在名单上方）；ReplacePanel 内的 900px 是面板级断点，勿混 */
+/* <1100：双卡上下堆叠（仍在名单上方）。堆叠后两卡各自自然取高，行高由内容决定 */
 @media (max-width: 1100px) {
   .wb-write { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ============================================================
+   列表项按钮族（整行可点）：.list-item 统一「整行命中 + 左对齐 + 透明描边占位」的骨架，
+   变体只覆盖字号档与纵向排布，组件内私有几何留在各自 scoped 样式里。
+   透明描边（1px transparent）是刻意占位：选中态改描边色时行高不跳。
+   ============================================================ */
+.list-item {
+  display: flex; align-items: center; gap: var(--sp-3);
+  width: 100%; text-align: left; cursor: pointer;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid transparent; border-radius: var(--radius-md);
+  background: none; color: var(--text-2); font-size: var(--fs-md);
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out),
+              border-color var(--dur-fast) var(--ease-out);
+}
+.list-item:hover:not(:disabled) { color: var(--text-1); background: var(--bg-raised); }
+.list-item:disabled { opacity: .55; cursor: not-allowed; }
+.list-item.sm { font-size: var(--fs-sm); }
+/* 纵向排布档：条目内含标题 + 副文案两行（如头像包组项、规则选项卡） */
+.list-item.col { flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
+/* 选中态：强调色描边 + 软底（透明描边已占位，此处改色不跳行高） */
+.list-item.current {
+  border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent);
 }
 
 /* ============================================================
@@ -326,7 +388,12 @@ select option { background: var(--bg-surface); color: var(--text-1); }
   grid-row: 1 / 3; background: var(--bg-surface); border-right: 1px solid var(--hairline-2);
   box-shadow: var(--shadow-side);
   display: flex; flex-direction: column; overflow-y: auto;
-  z-index: 1;
+  /* 【此处不得写 z-index】侧栏里挂着「规则配置」「国籍对照表」两个 .modal-overlay（position:fixed）。
+     只要侧栏有 z-index（哪怕 0），它就成了层叠上下文：两个弹窗的 z-index 被关在侧栏这一层里，
+     而表单里 position:sticky 的 th 是 z-index:1，且 .content 不建上下文 → th 升到根层第 1 层，
+     按「同级后绘」规则压在整条侧栏之上，于是表头横穿弹窗（曾如此复现）。
+     去掉 z-index 后弹窗以 50 直接参与根层叠，高于 th 的 1。侧栏右缘 12px 阴影落在 .content 的
+     透明内边距上，视觉不受影响（卡片起点距分隔线 16px，不与阴影重叠）。 */
 }
 .sidebar section { padding: var(--sp-2) var(--sp-5); flex-shrink: 0; }
 .side-head {
@@ -347,10 +414,14 @@ select option { background: var(--bg-surface); color: var(--text-1); }
   content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px;
   border-radius: 0 3px 3px 0; background: var(--accent);
 }
+/* 头像包组条目：本区特异族，刻意不复用 .list-item。
+   组的几何是侧栏独有的——左侧留白要给 li::before 的绿条让位、条目不设描边（
+   选中态由 li 的软底 + 绿条表达）、行内两行纵向排布、右缘与删除条等高等。
+   抽到通用族会让这些约定散到别处，也让通用族背上「组」的例外。 */
 .group-item {
   flex: 1; min-width: 0; text-align: left; background: none; border: none;
-  padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-4); cursor: pointer;
   display: flex; flex-direction: column; gap: 2px;
+  padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-4); cursor: pointer;
   border-radius: var(--radius-md); color: var(--text-1);
   transition: background-color var(--dur-fast) var(--ease-out);
 }
@@ -387,8 +458,12 @@ select option { background: var(--bg-surface); color: var(--text-1); }
 /* 全局配置区按钮：两个小按钮纵向堆叠，宽度一致 */
 .global-actions { display: flex; flex-direction: column; gap: var(--sp-2); }
 .global-actions .btn.sm { width: 100%; }
+/* 侧栏脚与 .statusbar 同高 32px：底栏是横贯窗口的一条带，两侧若各按内容取高
+   （旧写法 padding 12/12 + 胶囊 24 + 描边 1 = 49），侧栏脚会比状态栏高出 17px，
+   两条顶边描边不在同一水平线，左下角是「两级台阶」。定高 + 纵向内边距归零，
+   链接由 align-items:center 居中；横向留白沿用 sp-6，与状态栏内边距同值 */
 .side-foot {
-  margin-top: auto; padding: var(--sp-5) var(--sp-6); border-top: 1px solid var(--hairline);
+  height: 32px; margin-top: auto; padding: 0 var(--sp-6); border-top: 1px solid var(--hairline);
   display: flex; flex-wrap: nowrap; gap: var(--sp-1); align-items: center;
 }
 /* 底部外链：安静脚注。禁止折行（四枚链接任何语言下都单行），靠逐级收紧字号/内边距适配窄侧栏；
@@ -422,36 +497,45 @@ select option { background: var(--bg-surface); color: var(--text-1); }
   border-radius: var(--radius-md); box-shadow: var(--shadow-side);
   display: flex; flex-direction: column; gap: 2px;
 }
-.lang-opt {
-  width: 100%; text-align: left; white-space: nowrap; cursor: pointer;
-  padding: var(--sp-2) var(--sp-3); border: none; border-radius: var(--radius-md);
-  background: none; color: var(--text-1); font-size: var(--fs-sm);
-}
-.lang-opt:hover { background: var(--bg-raised); }
+/* 语言选项：列表项族 + 小号档；当前语言用强调色加粗（与组列表 current 同款语义）。
+   几何（整行命中、左对齐、内边距、悬停底）全部由 .list-item 提供，本类只留字号与色 */
+.lang-opt { color: var(--text-1); font-size: var(--fs-sm); white-space: nowrap; }
 .lang-opt.current { color: var(--accent); font-weight: var(--fw-semibold); }
 /* 存档操作两按钮纵向满宽排列：任何侧栏宽度下文字都完整可读（禁止省略号截断） */
 .prf-actions { display: flex; flex-direction: column; gap: var(--sp-2); margin-top: var(--sp-3); }
-.prf-actions .btn { width: 100%; padding: var(--sp-2) var(--sp-3); white-space: nowrap; }
+.prf-actions .btn { width: 100%; padding: 2px var(--sp-3); white-space: nowrap; }
 
 /* ============================================================
    卡片原语（.card 布局/替换台 · .pcard AI 台：同一几何契约，禁止再分叉）
    ============================================================ */
 .card, .pcard {
   background: var(--bg-surface); border: 1px solid var(--hairline);
-  border-radius: var(--radius-lg); padding: var(--sp-4) var(--sp-6);
+  border-radius: var(--radius-lg); padding: var(--sp-5) calc(var(--sp-6) + 2px);
   box-shadow: var(--shadow-1); min-width: 0;
-  display: flex; flex-direction: column; gap: 2px;
+  /* 卡内纵向节奏 = 6（--sp-2），单点定义；子项不再自带外边距。
+     内边距 12/18 = 原「padding 10/16 + 子项 margin 2」的合并写法——
+     内容四边内缩与旧值逐像素相同（上 12、侧 18），改的是表达方式不是视觉 */
+  display: flex; flex-direction: column; gap: var(--sp-2);
 }
-/* 卡内直接子容器统一 2px 外边距；纵向间距由父级 gap 承担 */
-.card > *, .pcard > * { margin: 2px; }
+/* 卡内直接子项不再贡献外边距：段间距一律由 .card 的 gap 承担，
+   个别需要非对称留白的子项在自己的局部作用域里写（目前没有） */
+.card > *, .pcard > * { margin: 0; }
+/* 带默认外边距的文本类（.hint / .field-error / .field-warn 在卡外仍是 margin:6/0）：
+   作为卡片直接子项时归零，避免它们用自身 margin 叠出 12px 的异常行距
+   （:is() 取参数最高特异性 0,1,0，配 .card 派生后 0,2,0，稳定压过原规则，不靠书写顺序） */
+.card > :is(.hint, .field-error, .field-warn),
+.pcard > :is(.hint, .field-error, .field-warn) { margin: 0; }
 .card-title {
   display: flex; align-items: center; gap: var(--sp-3);
   font-size: var(--fs-lg); font-weight: var(--fw-semibold); color: var(--text-1);
 }
 .card-title .muted { font-weight: 400; }
-/* 标题绿条：.card-title / .seg-tabs / .pcard-h 三处共用同一几何，单点维护 */
+/* 标题绿条：.card-title / .seg-tabs / .pcard-h 三处共用同一几何，单点维护。
+   3×16 与 16px 标题的 x-height 同高（原 3×15 配 15px 字）；
+   在前两处它是 flex 子项，由 align-items:center 自动对准 24px 行盒中线；
+   .seg-tabs 处需手工补偿（见该规则注释） */
 .card-title::before, .seg-tabs::before, .pcard-h > span::before {
-  content: ''; width: 3px; height: 15px; border-radius: 2px; background: var(--accent);
+  content: ''; width: 3px; height: 16px; border-radius: 2px; background: var(--accent);
 }
 /* .pcard（AI 台）头部：标题在左、操作钮在右；壳几何已与 .card 合并（见上） */
 .pcard-h {
@@ -486,10 +570,12 @@ select option { background: var(--bg-surface); color: var(--text-1); }
 }
 .rule-row .note { color: var(--text-3); font-size: var(--fs-sm); }
 
-/* 替换执行：主操作行与进度行（按钮几何完全沿用 button.btn 标准档 30px） */
-.cta-row { display: flex; gap: var(--sp-3); margin: 2px; }
+/* 替换执行：主操作行与进度行（按钮几何完全沿用 button.btn 标准档 30px）。
+   主操作行钉在卡底（margin-top: auto）：本卡与单人替换卡在顶行等高，
+   多余高度必须沉在「选项 ↔ 按钮」之间，两卡的按钮行才落在同一水平线上——
+   若留在卡底，右侧单人卡的按钮贴着底边、本卡按钮悬在半空，横看就是错位的 */
+.cta-row { display: flex; gap: var(--sp-3); margin-top: auto; }
 .cta-row .btn.primary { flex: 1; }
-.cta-row .btn.cancel { width: 92px; }
 /* 替换进度画进主 CTA 本身：按钮作定位容器裁剪溢出，填充层在下、文字浮在上层 */
 .cta-row .btn.primary { position: relative; overflow: hidden; }
 .cta-row .btn.primary .btn-fill {
@@ -526,12 +612,14 @@ select option { background: var(--bg-surface); color: var(--text-1); }
 .row label, .row .row-label { width: 78px; text-align: right; color: var(--text-2); flex-shrink: 0; }
 .path-row {
   display: grid; grid-template-columns: 78px minmax(0, 1fr) auto;
-  align-items: center; gap: var(--sp-4); margin: 2px;
+  align-items: center; gap: var(--sp-4);
+  /* 不再写 margin：卡内纵向节奏由 .card 的 gap 单点给（旧写法 margin:2px 是同分选择器，
+     排在 .card > * 之后，会把卡内段间距顶回 8/10，存档台行距因此比替换卡宽） */
 }
 .path-row label, .path-row .row-label { text-align: right; color: var(--text-2); }
 .path-row input { width: 100%; min-width: 0; }
 .path-row .path-actions { display: flex; gap: var(--sp-2); }
-.path-row .path-actions .btn { width: 96px; padding: var(--sp-2) var(--sp-4); white-space: nowrap; }
+.path-row .path-actions .btn { width: 96px; padding: 2px var(--sp-4); white-space: nowrap; }
 
 /* 【兜底】未写 type 的 <input>（浏览器默认按文本渲染，但 DOM 上无 type 属性，
    匹配不到下面 input[type='text'] 系列，会走浏览器默认外观 —— 在弹窗里表现为
@@ -543,8 +631,11 @@ input[type='text'], input[type='search'], input[type='number'], input[type='pass
   font-family: inherit;
 }
 input[type='text'], input[type='search'], input[type='number'], input[type='password'] {
-  padding: var(--sp-2) var(--sp-4); border: 1px solid var(--hairline-2); border-radius: var(--radius-md);
-  font-size: var(--fs-md); background: var(--bg-inset); color: var(--text-1); outline: none;
+  /* 纵向内边距 2px + 单倍行距：内容 14px + 4px 内边距 + 2px 边框 = 20px < 30px，
+     min-height 兜住 → 输入框实际渲染高恰为 30px，与标准按钮同基线 */
+  padding: 2px var(--sp-4); border: 1px solid var(--hairline-2); border-radius: var(--radius-md);
+  font-size: var(--fs-md); line-height: 1;
+  background: var(--bg-inset); color: var(--text-1); outline: none;
   min-height: var(--control-h);
   transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
@@ -558,8 +649,10 @@ input[type='number']::-webkit-outer-spin-button,
 input[type='number']::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 input[readonly] { background: var(--bg-inset); color: var(--text-2); font-family: var(--mono); font-size: var(--fs-sm); }
 select {
-  width: 100%; padding: var(--sp-2) 26px var(--sp-2) var(--sp-4); border: 1px solid var(--hairline-2); border-radius: var(--radius-md);
-  font-size: var(--fs-md); background-color: var(--bg-inset); color: var(--text-1); outline: none;
+  /* 纵向内边距 2px + 单倍行距，与文本输入框同实底 → 实际高 30px */
+  width: 100%; padding: 2px 26px 2px var(--sp-4); border: 1px solid var(--hairline-2); border-radius: var(--radius-md);
+  font-size: var(--fs-md); line-height: 1;
+  background-color: var(--bg-inset); color: var(--text-1); outline: none;
   min-height: var(--control-h);
   appearance: none; -webkit-appearance: none;
   transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
@@ -572,9 +665,12 @@ select {
 }
 select:hover:not(:focus) { border-color: var(--hairline-3); }
 /* 多行文本：与文本输入同规格；纵向可拖拽调高、横向锁死（防撑破卡片） */
+/* 多行文本：与文本输入同规格；纵向可拖拽调高、横向锁死（防撑破卡片）。
+   高度按内容自适应（多行控件不锁 30px），但保底一行高度，与输入框同基线 */
 textarea {
   width: 100%; padding: var(--sp-3) var(--sp-4); border: 1px solid var(--hairline-2); border-radius: var(--radius-md);
   font-size: var(--fs-md); line-height: 1.65; background: var(--bg-inset); color: var(--text-1); outline: none;
+  min-height: var(--control-h);
   resize: vertical;
   transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
@@ -582,9 +678,12 @@ textarea:hover:not(:focus) { border-color: var(--hairline-3); }
 textarea::placeholder { color: var(--text-3); }
 /* 只读预览（按球员数据源渲染的提示词正文）：文字降一档，与 input[readonly] 同语义 */
 textarea[readonly] { color: var(--text-2); }
+/* 聚焦环内绘（inset）：外扩投影会在 30px 控件四周再涂 3px，看上去像 36px 高，
+   与同排按钮的基线错开；内描边不改变控件外框，也不占布局空间。
+   内层 1.5px + 1px 主色边框 = 2.5px 的强调量：比常态描边明显，又不至于在 30px 上显粗 */
 input[type='text']:focus, input[type='search']:focus, input[type='number']:focus,
 input[type='password']:focus, select:focus, textarea:focus {
-  border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring);
+  border-color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--focus-ring);
 }
 input[type='checkbox'] { accent-color: var(--accent); width: 14px; height: 14px; cursor: pointer; }
 
@@ -599,7 +698,7 @@ input.invalid {
 }
 textarea.invalid:focus,
 input.invalid:focus {
-  box-shadow: 0 0 0 3px var(--danger-soft);
+  box-shadow: inset 0 0 0 1.5px var(--danger-soft);
 }
 /* 字段下方错误文案 */
 .field-error {
@@ -645,7 +744,7 @@ textarea.editor {
   border: 1px solid var(--hairline); border-radius: var(--radius-md);
   background: var(--bg-inset); color: var(--text-2); outline: none;
 }
-textarea.editor:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring); }
+textarea.editor:focus { border-color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--focus-ring); }
 /* 模态标题区内的分段控件不撑满（其余分段控件几何见「分段控件 / Tabs」） */
 .modal-title .seg3 { width: auto; }
 .modal-title .seg3 button { flex: none; }
@@ -657,8 +756,15 @@ textarea.editor:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(-
    ============================================================ */
 button.btn {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-6); border: 1px solid var(--hairline-2); border-radius: var(--radius-md);
+  /* 【字号契约】标准档固定 --fs-md（14px），小档 .btn.sm 固定 --fs-sm（12px）；
+     消费处若要别的字号属「特别要求」，须在原地写明理由，不改这两条默认。
+     纵向内边距 2px + 单倍行距：内容 14px + 上下内边距 4px + 上下边框 2px = 20px，
+     小于 min-height 30px → 由 min-height 兜住，实际渲染高恰为 30px。
+     【为什么单倍行距】1.5 行高时内容 21px，加内边距与边框就到 27px，
+     与 30 只剩 3px：任何一处内边距再加 2px，高度就不再由令牌决定 —— 那才是「超出限度」的偏差根源。 */
+  padding: 2px var(--sp-6); border: 1px solid var(--hairline-2); border-radius: var(--radius-md);
   background: var(--bg-raised); color: var(--text-1); cursor: pointer; font-size: var(--fs-md);
+  line-height: 1;
   min-height: var(--control-h);
   white-space: nowrap;
   transition: border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out),
@@ -674,26 +780,42 @@ button.btn.primary {
 }
 button.btn.primary:hover:not(:disabled) { background: var(--accent-hover); color: var(--accent-contrast); }
 button.btn.primary:active:not(:disabled) { background: var(--accent-press); }
-/* 危险按钮：幽灵红字（悬停红软底）；danger-solid 侧栏删档按钮的固定宽变体 */
-button.btn.danger, button.btn.danger-solid { color: var(--danger); }
-button.btn.danger:hover:not(:disabled), button.btn.danger-solid:hover:not(:disabled) {
+/* 危险按钮：幽灵红字（悬停红软底）。
+   禁用态统一为中性灰：红字 + 55% 透明度仍读作「可点的红」，
+   禁用语义必须靠中性色传达，故所有 danger 按钮同规。 */
+button.btn.danger { color: var(--danger); }
+button.btn.danger:hover:not(:disabled) {
   background: var(--danger-soft); border-color: var(--danger); color: var(--danger);
 }
 /* 主按钮/危险按钮禁用态：中性灰，无彩色残影（含去掉主按钮的强调色投影） */
-button.btn.primary:disabled, button.btn.danger-solid:disabled {
+button.btn.primary:disabled, button.btn.danger:disabled {
   background: var(--bg-raised); border-color: var(--hairline-2); color: var(--text-3);
   box-shadow: none;
 }
-button.btn.sm { padding: 3px var(--sp-3); font-size: var(--fs-sm); }
+button.btn.sm {
+  /* 小档同理：单倍行距下内容 12px + 4px 内边距 + 2px 边框 = 18px < 26px，
+     由 min-height 兜到 26px。字号固定 --fs-sm，见上方字号契约 */
+  padding: 2px var(--sp-3); font-size: var(--fs-sm); line-height: 1;
+  min-height: var(--control-h-sm);
+}
 button:disabled { opacity: .55; cursor: not-allowed; }
 .icon-btn {
   border: none; background: none; cursor: pointer; color: var(--text-3);
   font-size: var(--fs-md); padding: 0; border-radius: var(--radius-sm);
   width: 22px; height: 22px; display: grid; place-items: center;
+  flex-shrink: 0;
   transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out),
               border-color var(--dur-fast) var(--ease-out);
 }
+/* 尺寸变体：22px 为基准档（.icon-btn），另三档供更小/更大的图标位使用。
+   .sm 20px：表格行内、弹窗行内的小图标位；
+   .xs 16px：胶囊内、标签内的迷你叉（字号更小，命中区也相应收小）；
+   .lg 32px：媒体浮层上的关闭钮（压在高对比背景上，需要更大命中区）。 */
+.icon-btn.sm { width: 20px; height: 20px; }
+.icon-btn.xs { width: 16px; height: 16px; }
+.icon-btn.lg { width: 32px; height: 32px; }
 .icon-btn:hover:not(:disabled) { background: var(--bg-raised); color: var(--text-1); }
+.icon-btn.danger:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger); }
 .link {
   background: none; border: none; color: var(--text-2); cursor: pointer;
   padding: 0; font-size: var(--fs-sm);
@@ -706,13 +828,22 @@ button:disabled { opacity: .55; cursor: not-allowed; }
    分段控件 / Tabs / 模式 chip（过渡）
    ============================================================ */
 .seg3 {
+  /* 外壳整组 32px = 上下边框 2px + 上下内边距 2px×2 + 内按钮 26px。
+     比标准控件（30）高 2px 是刻意的：内边距 2 让内按钮的描边与外壳描边之间留出
+     一条与「按钮缝 2px」等宽的槽，选中态的边框才不会贴到外壳上；
+     要压回 30 只能把内按钮降到 24，那会让 .seg3 与 .btn.sm 不再同档。 */
   display: flex; width: max-content; max-width: 100%;
   background: var(--bg-inset); border: 1px solid var(--hairline); border-radius: var(--radius-md);
-  padding: 3px; gap: 2px;
+  padding: 2px; gap: 2px;
 }
 .seg3 button {
-  flex: 1; border: 1px solid transparent; background: none; padding: var(--sp-2) var(--sp-4); border-radius: var(--radius-sm);
-  cursor: pointer; color: var(--text-2); font-size: var(--fs-md); white-space: nowrap;
+  /* 内按钮 26px（小档）：单倍行距下内容 14px + 4px 内边距 + 2px 边框 = 20px < 26px，
+     min-height 兜住。外壳再包 2px 边框 + 4px 内边距（2×2）→ 整组 32px，比标准按钮高 2px。
+     内圆角沿用 --radius-sm(6)：外壳 --radius-md(8) − 缝 3（边框 1 + 内边距 2）理想值是 5，
+     差 1px 在 30 级别的控件上不可辨，故不为此单造令牌。 */
+  flex: 1; border: 1px solid transparent; background: none; padding: 2px var(--sp-4); border-radius: var(--radius-sm);
+  cursor: pointer; color: var(--text-2); font-size: var(--fs-md); line-height: 1; white-space: nowrap;
+  min-height: var(--control-h-sm);
   transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out),
               border-color var(--dur-fast) var(--ease-out);
 }
@@ -726,9 +857,15 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .seg-tabs {
   display: flex; align-items: center;
 }
-.seg-tabs::before { margin-right: var(--sp-3); }
+/* 绿条在这里是「按钮组」的兄弟项，而段容器的盒高 = 按钮的文字行盒 + 内边距 + 下边框：
+   align-items:center 会按整行 29 居中，条落到文字中线以下 2.5px（旧 22.5 行盒差 3px）。
+   改为顶对齐后补半行差 (24 − 16)/2 = 4px——条与标题文字严格同中线，
+   且不依赖 .seg-tabs 的 padding/border 数值，日后调下划线偏移不必再改这里 */
+.seg-tabs::before { align-self: flex-start; margin-top: 4px; margin-right: var(--sp-3); }
 .seg-tabs button {
-  border: none; background: none; padding: 0 0 4px; margin-right: var(--sp-7); cursor: pointer;
+  /* 下划线内边距 3：24（行盒）+ 3 + 2（下边框）= 29，
+     与 --roster-chrome-h 里那项 29 精确相等（旧 22.5+4+2=28.5 是小数，令牌只能按 29 记） */
+  border: none; background: none; padding: 0 0 3px; margin-right: var(--sp-7); cursor: pointer;
   color: var(--text-2); border-bottom: 2px solid transparent;
   font-size: var(--fs-lg); font-weight: var(--fw-semibold);
   transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
@@ -757,7 +894,7 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .switch input:focus-visible + .track { box-shadow: 0 0 0 3px var(--focus-ring); }
 
 /* ============================================================
-   状态胶囊
+   状态胶囊（纯展示，不可点）
    ============================================================ */
 .pill {
   display: inline-flex; align-items: center; gap: var(--sp-2); border-radius: var(--radius-pill);
@@ -767,6 +904,56 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .pill .dot { width: 6px; height: 6px; border-radius: var(--radius-circle); background: currentColor; }
 .pill.ok { color: var(--ok); background: var(--ok-soft); }
 .pill.warn { color: var(--warn); background: var(--warn-soft); }
+
+/* ============================================================
+   胶囊按钮（可点的药丸）：统一 .chip / .theme-switch / .wb / .brand-ver 的几何
+   变体只覆盖色差值与内部构件（编号圆圈等），形状与内边距一律由本组决定。
+   ============================================================ */
+.pill-btn {
+  display: inline-flex; align-items: center; gap: var(--sp-2);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline-2); background: var(--bg-raised); color: var(--text-2);
+  padding: var(--pill-padding-y) var(--pill-padding-x);
+  /* 行高锁 18px：胶囊高度由「行高 + 上下内边距 + 边框」精确决定，
+     继承 body 的 1.5 会让图标混排的胶囊盒高偏矮 */
+  font-size: var(--fs-sm); line-height: 18px; cursor: pointer; white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out),
+              border-color var(--dur-fast) var(--ease-out);
+}
+.pill-btn:hover:not(:disabled) { color: var(--text-1); border-color: var(--hairline-3); }
+.pill-btn:disabled { opacity: .55; cursor: not-allowed; }
+/* 紧凑档：11px 字 + 1×10px 内边距（原 .theme-switch / .brand-ver 的实底） */
+.pill-btn.xs { font-size: var(--fs-xs); line-height: 16.5px; padding: var(--pill-padding-y-sm) var(--pill-padding-x-sm); }
+.pill-btn.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+/* 主题切换钮：图标 + 文字，图标尺寸固定 13px，文字在窄屏隐藏（见 @media）。
+   紧凑档内边距与 .pill-btn.xs 同档（原 .theme-switch 的实底）。
+   【高度实底】本钮内含 13px 图标，是 .brand-sub（flex 容器）的子项，
+   display 被 blockify 成 flex —— 盒高由最高的子项（图标 13px）决定，
+   行高与内边距都不再抬高盒身。故显式锁 20px，与原 .theme-switch 的 20.5px 一致 */
+.pill-btn.theme {
+  gap: var(--sp-1); font-size: var(--fs-xs); line-height: 16px;
+  height: 20px;
+  padding: var(--pill-padding-y-sm) var(--pill-padding-x-sm);
+}
+.pill-btn.theme svg { width: 13px; height: 13px; flex-shrink: 0; }
+.pill-btn.theme:hover { color: var(--accent); border-color: var(--accent); }
+/* 品牌版本号：强调色描边的静态药丸（非交互，用 span 承载） */
+.pill-btn.ver {
+  display: inline-block; flex-shrink: 0; font-size: var(--fs-xs); color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  padding: var(--pill-padding-y-sm) var(--pill-padding-x-sm); line-height: 16px;
+}
+/* 工作台切换（顶栏）：药丸 + 编号圆圈 + 状态点 + 队列角标 */
+.pill-btn.wb { border-color: transparent; background: none; color: var(--text-3); font-size: var(--fs-md); line-height: 19.5px; }
+.pill-btn.wb:hover { background: var(--bg-raised); color: var(--text-2); }
+.pill-btn.wb .num {
+  width: 22px; height: 22px; border-radius: var(--radius-circle); display: grid; place-items: center;
+  font-size: var(--fs-md); font-weight: var(--fw-semibold); border: 1.5px solid var(--hairline-2);
+  color: var(--text-3); background: var(--bg-base); flex-shrink: 0;
+  transition: background-color var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
+}
+.pill-btn.wb.current { color: var(--text-1); font-weight: var(--fw-semibold); background: var(--accent-soft); border-color: var(--accent); }
+.pill-btn.wb.current .num { border-color: var(--accent); color: var(--accent); background: var(--bg-surface); }
 
 /* ============================================================
    悬停提示（use:tip action 渲染的 .tip 节点，挂 document.body 下）
@@ -840,11 +1027,33 @@ button:disabled { opacity: .55; cursor: not-allowed; }
    ============================================================ */
 .drawer-backdrop { position: fixed; inset: 0; background: var(--overlay); z-index: var(--z-overlay); animation: fade-in var(--dur-slow) var(--ease-out); }
 .drawer {
-  position: fixed; top: 0; left: 0; bottom: 0; width: min(560px, 82vw);
+  /* 宽度由 JS 的 width 状态（px）驱动；max-width 只是「窗口物理限制」的溢出兜底，
+     不承担设计下限——下限 420px 写在 LogDrawer 的 W_MIN 里（vw 会随窗口一起缩，守不住可读性） */
+  position: fixed; top: 0; left: 0; bottom: 0; width: 720px; max-width: 100vw;
   background: var(--bg-surface); border-right: 1px solid var(--hairline-2);
   z-index: var(--z-modal); display: flex; flex-direction: column; padding: var(--sp-5) var(--sp-6);
   box-shadow: var(--shadow-pop); animation: slide-in var(--dur-slow) var(--ease-out);
 }
+/* 宽度由组件内联 style 驱动（可拖宽，默认 720）；这里只留 CSS 兜底与窄窗上限。
+   max-width 必须留着：内联宽度是「记住的偏好」，窗口缩小时不能让它盖住主界面。
+   拖动中禁选区，否则会顺手把日志文字拖成高亮 */
+.drawer.resizing { user-select: none; }
+/* 右缘拖宽手柄：命中区 10px、可见部分 2px 竖线；左缘贴住卡边框，视觉上就是那条 border-right */
+.drawer-resizer {
+  position: absolute; top: 0; right: -5px; bottom: 0; width: 10px;
+  cursor: col-resize; touch-action: none;
+  background: none; border: none; padding: 0;
+}
+.drawer-resizer::after {
+  content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px;
+  background: transparent; border-radius: 1px;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+/* 悬停与拖动时亮起；不设 :focus-visible —— 手柄已退出 Tab 序列，键盘不会聚焦到它 */
+.drawer-resizer:hover::after, .drawer.resizing .drawer-resizer::after {
+  background: var(--accent);
+}
+.drawer-resizer:focus-visible { outline: none; }
 /* 抽屉工具条：级别筛选 chip 行 */
 .drawer-tools { display: flex; align-items: center; gap: var(--sp-4); margin-bottom: var(--sp-4); }
 .drawer-tools strong { font-size: var(--fs-md); font-weight: var(--fw-semibold); }
@@ -865,16 +1074,9 @@ button:disabled { opacity: .55; cursor: not-allowed; }
   padding: 0 var(--sp-5); white-space: pre-wrap; word-break: break-all;
   font-family: var(--mono); font-size: var(--fs-xs); line-height: 1.75;
 }
-/* 级别筛选 chip */
-.chip {
-  border: 1px solid var(--hairline-2); background: var(--bg-raised); color: var(--text-2);
-  border-radius: var(--radius-pill);
-  padding: var(--pill-padding-y) var(--pill-padding-x);
-  font-size: var(--fs-xs); cursor: pointer;
-  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out),
-              border-color var(--dur-fast) var(--ease-out);
-}
-.chip:hover:not(.active) { color: var(--text-1); border-color: var(--hairline-3); }
+/* 级别筛选 chip：胶囊按钮族的一种（.pill-btn 承载几何，本类只定字号与语义色）。
+   11px 字比 .pill-btn 基准档的 12px 小一号，保持原 chip 的紧凑观感 */
+.chip { font-size: var(--fs-xs); }
 .chip.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 
 /* ============================================================
@@ -889,12 +1091,15 @@ table.grid th, table.grid td {
   padding: 0 var(--sp-5); text-align: left; white-space: nowrap; vertical-align: middle;
   border-bottom: 1px solid var(--hairline);
 }
-/* 表头与表体行高统一 38px（两令牌同值；保留独立令牌以便将来单点微调） */
+/* 表头与表体行高统一 36px（两令牌同值；保留独立令牌以便将来单点微调） */
 table.grid thead tr { height: var(--table-head-h); }
 table.grid tbody tr { height: var(--table-row-h); }
 table.grid th {
   background: var(--bg-inset); color: var(--text-2); font-weight: var(--fw-semibold);
   font-size: var(--fs-sm); user-select: none; position: sticky; top: 0; z-index: 1;
+  /* 【层叠约束】这个 1 是「表头压住滚动行」，必须远低于 --z-overlay(40) / --z-modal(50)。
+     同时它要求祖先链（.content / .card / .table-pane）都不建层叠上下文：
+     sticky 元素一旦落在某个 z-index 祖先里，就会连弹窗一起被压到那一层（侧栏曾因此被表头横穿）。 */
   border-bottom-color: var(--hairline-2);
 }
 /* 可排序表头（同时承载键盘语义 role=button） */
@@ -905,6 +1110,13 @@ table.grid th[role='button']:focus-visible { outline: none; box-shadow: inset 0 
 table.grid tbody tr { transition: background-color var(--dur-fast) var(--ease-out); }
 table.grid tbody tr:nth-child(even) { background: var(--zebra); }
 table.grid tbody tr:hover { background: var(--bg-raised); }
+/* 头像单元格（名单/快照两表共用）：格内只有 30px 缩略图或等宽占位。
+   .thumb-btn 是 inline-block 且基线落在自身底边，基线下还要容下本格 1.5 行高的一截降部——
+   36px 的行被撑成 36.5px，图本身也被顶到格子上方（实测上 0.5 / 下 6）。
+   line-height:0 抹掉行盒里那根 strut，行盒只剩图本身 30px，
+   再由 td 自身的 vertical-align:middle 居中 → 上下各 3px，行高回到令牌 36。
+   缩略图的 img 与占位盒都是定高 30，故与图片是否就绪无关 */
+td.av { line-height: 0; }
 
 /* ---- 工具条 ------------------------------------------------------------------------------------------------------ */
 /* 工具条：定高（控件 --control-h），两表同高，每页行数推导才有稳定基数。
@@ -929,17 +1141,29 @@ table.grid tbody tr:hover { background: var(--bg-raised); }
 .search input { width: 100%; padding-left: 30px; }
 /* 分页器（TablePager，两表共用；更细的组内几何在其 scoped 样式里）。
    自带 margin-left:auto：脱离右端整体单独用时也贴右；在整体内无剩余空间，等于不生效 */
+/* 分页器按钮用小档（.btn.sm，26px）：分页是工具的辅助动作，不该和工具条里的
+   「加入队列」（标准 30px）抢同一条基线；工具条行高仍由标准控件决定，不因它变矮。
+   这里不再覆盖 min-height/padding —— 全套几何由 .btn.sm 单点给，少一处要同步的数字 */
 .pager { display: flex; align-items: center; gap: var(--sp-3); margin-left: auto; color: var(--text-3); font-size: var(--fs-sm); }
-.pager .btn { min-height: var(--control-h-sm); padding: 3px var(--sp-3); }
-/* 布尔单元格标签：类名由 PlayersTable 的函数按值动态返回（非常量 class），静态搜索找不到 */
-.tag-yes { color: var(--accent); background: var(--accent-soft); border-radius: var(--radius-pill); padding: var(--pill-padding-y-sm) var(--pill-padding-x-sm); font-size: var(--fs-xs); }
-.tag-no { color: var(--text-3); background: var(--bg-raised); border-radius: var(--radius-pill); padding: var(--pill-padding-y-sm) var(--pill-padding-x-sm); font-size: var(--fs-xs); }
+/* 分页器按钮：不再覆盖全局按钮几何 —— 分页器已统一使用 .btn.sm（26px），
+   高度/内边距/字号全由小档单点给；工具条行高由「加入队列」的标准档与搜索框决定 */
+/* 布尔单元格标签：类名由 PlayersTable 的函数按值动态返回（非常量 class），静态搜索找不到。
+   用标准胶囊档而非紧凑档：字号跟同行文字一致（表格 --fs-md 14px），内边距用 --pill-padding-x。
+   高度立成 --tag-h 定高（22）——行内盒 + 内边距撑出来的 22 会按基线落位，
+   在 36px 行里偏上 0.75px；定高 + line-height:1 + inline-flex 居中后实测上下各 7px */
+.tag-yes, .tag-no {
+  display: inline-flex; align-items: center; height: var(--tag-h);
+  padding: 0 var(--pill-padding-x); border-radius: var(--radius-pill);
+  font-size: var(--fs-md); line-height: 1;
+}
+.tag-yes { color: var(--accent); background: var(--accent-soft); }
+.tag-no { color: var(--text-3); background: var(--bg-raised); }
 
 /* ---- 滚动容器 / 面板 --------------------------------------------------------------------------------------------- */
 /* 表格滚动容器：粘顶表头在此盒内吸住；宽表只在此处内部横滚。
    【横滚条常驻】overflow-x: scroll 让底部始终留出 --scrollbar-size 槽位：
    拓展列展开/收起、基础/拓展名单切换时滚动盒高度恒定，每页行数不会在 5/6 之间跳。
-   槽位开销已计入 --roster-chrome-h（表头/行高统一 38px）。
+   槽位开销已计入 --roster-chrome-h（表头/行高统一 36px）。
    行数 = floor((clientHeight − 表头高) / 行高)，见 pagedResource.#measure */
 .table-scroll {
   flex: 1; min-height: 0; min-width: 0;
@@ -947,14 +1171,16 @@ table.grid tbody tr:hover { background: var(--bg-raised); }
   border: 1px solid var(--hairline); border-radius: var(--radius-md);
 }
 /* 表格面板（名单 / 快照两卡同构）：撑满 .card-body，工具条定高 + 滚动区吃剩余高度。
-   --table-chrome-h 仅作文档参考：工具条单排时表头外固定区 = 控件 30 + gap 2 + 边框 2 = 34；
-   窄栏（如替换台 670px 分栏）工具条会 flex 换行成两排（30+行距4+26+gap2+边框2=64），
+   --table-chrome-h 仅作文档参考：工具条单排时表头外固定区 = 控件 30 + gap 6 + 边框 2 = 38；
+   窄栏（如替换台 670px 分栏）工具条会 flex 换行成两排（30+行距4+26+gap6+边框2=68），
    真实高度由布局决定，JS 不消费此令牌。行数只认 .table-scroll 的实测 clientHeight——调布局即调行数 */
 .table-pane {
-  --table-chrome-h: 34px;
+  --table-chrome-h: 38px;
   display: flex; flex-direction: column;
   height: 100%; min-height: 0; min-width: 0;
-  gap: 2px; /* 工具条↔滚动区的唯一间距来源 */
+  /* 工具条↔滚动区的唯一间距来源：与卡内段间距同值（6），不再用一个 2px 的"缝合"值，
+     否则卡片里会同时存在 6（卡内）与 2（工具条下）两种纵向节奏 */
+  gap: var(--sp-2);
 }
 
 /* ============================================================
@@ -965,31 +1191,20 @@ table.grid tbody tr:hover { background: var(--bg-raised); }
   border: 1px solid var(--hairline); border-radius: var(--radius-lg); padding: var(--sp-2) var(--sp-5);
   box-shadow: var(--shadow-1);
   display: flex; align-items: center; gap: var(--sp-4);
+  /* 与 .wb-write 同理：顶栏是固定开销，被压缩只会让内部 chip 折行、整行变矮 */
+  flex: none;
 }
 .topnav {
   display: flex; align-items: center; flex: 1; min-width: 0;
   list-style: none; margin: 0; padding: 0; flex-wrap: wrap; row-gap: var(--sp-2);
 }
 .topnav li { list-style: none; }
-/* chip 是按钮：显式重置光标与字体 font: inherit 之后再声明 font-size: --fs-md */
+/* 工作台切换 chip：胶囊按钮族的一种（.pill-btn.wb 承载几何与编号圆圈）。
+   本类只保留列表布局（编号圆圈与状态点之间需要更宽的间隔）与字号 */
 .wb {
   display: flex; align-items: center; gap: var(--sp-3); white-space: nowrap;
-  padding: var(--pill-padding-y) var(--pill-padding-x);
-  border-radius: var(--radius-pill); border: 1px solid transparent;
-  background: none; font: inherit; font-size: var(--fs-md); color: var(--text-3); cursor: pointer;
-  transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out),
-              border-color var(--dur) var(--ease-out);
+  font: inherit; font-size: var(--fs-md);
 }
-.wb:hover { background: var(--bg-raised); color: var(--text-2); }
-.wb .num {
-  width: 22px; height: 22px; border-radius: var(--radius-circle); display: grid; place-items: center;
-  font-size: var(--fs-md); font-weight: var(--fw-semibold); border: 1.5px solid var(--hairline-2);
-  color: var(--text-3); background: var(--bg-base); flex-shrink: 0;
-  transition: background-color var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
-}
-/* 当前台 = 用户选择（高亮）。与右侧状态点（该做哪一步，派生）各表达一件事 */
-.wb.current { color: var(--text-1); font-weight: var(--fw-semibold); background: var(--accent-soft); border-color: var(--accent); }
-.wb.current .num { border-color: var(--accent); color: var(--accent); background: var(--bg-surface); }
 /* 状态点三档：ok=绿（可开工）/ warn=琥珀（有前提但缺项）/ idle=灰（前提未建立） */
 .wb-dot { width: var(--sp-3); height: var(--sp-3); border-radius: var(--radius-circle); flex-shrink: 0; background: var(--hairline-2); }
 .wb-dot.ok { background: var(--ok); }
@@ -1029,24 +1244,8 @@ table.grid tbody tr:hover { background: var(--bg-raised); }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .brand-sub { display: flex; align-items: center; gap: var(--sp-3); margin-top: 3px; }
-.brand-ver {
-  display: inline-block; flex-shrink: 0; font-size: var(--fs-xs); color: var(--accent);
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  border-radius: var(--radius-pill);
-  padding: var(--pill-padding-y-sm) var(--pill-padding-x-sm); line-height: 16px;
-}
 /* 主题切换：胶囊内图标与文字永不竖排（flex-shrink:0 防被 brand-sub 压缩） */
-.theme-switch {
-  display: inline-flex; align-items: center; gap: var(--sp-1); margin-left: auto;
-  flex-shrink: 0; white-space: nowrap;
-  font-size: var(--fs-xs); color: var(--text-2); background: var(--bg-raised);
-  border: 1px solid var(--hairline-2); border-radius: var(--radius-pill);
-  padding: var(--pill-padding-y-sm) var(--pill-padding-x-sm); cursor: pointer;
-  transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out),
-              background-color var(--dur-fast) var(--ease-out);
-}
-.theme-switch svg { width: 13px; height: 13px; flex-shrink: 0; }
-.theme-switch:hover { color: var(--accent); border-color: var(--accent); }
+.theme-switch { margin-left: auto; }
 /* ≤1024：主题钮收成纯图标（title 仍在），品牌词降一档，保证品牌名单行 */
 @media (max-width: 1024px) {
   .brand-row { padding: var(--sp-5); }
@@ -1061,14 +1260,20 @@ table.grid tbody tr:hover { background: var(--bg-raised); }
   display: grid;
   grid-template-columns: 150px minmax(0, 1fr);
   /* 中间行（face + side）锁死头像高度，使右侧属性信息高度 = 头像高度；
-     search 与 controls 按内容取高，actions 按按钮取高 */
-  grid-template-rows: auto 150px auto;
+     search 与 controls 按内容取高，动作行贴底（见下）
+     【末行为什么是 1fr 而不是 auto】本卡会被顶行拉伸，多余高度必须有个去处：
+     用 auto 时 grid 的 align-content: stretch 把余量摊到所有 auto 行使头像行被顶歪；
+     换成 1fr 后余量全部落进第三行，动作行再 align-self: end → 按钮贴卡底。 */
+  grid-template-rows: auto 150px 1fr;
   grid-template-areas:
     "search   controls"
     "face     side"
     "actions  actions";
-  /* 行距压到 sp-2：配合头像 150 与卡片上下内边距 10，把顶行高度压到与「当前任务」卡对齐 */
+  /* 行距压到 sp-2：配合头像 150 与卡片上下内边距 12，把顶行高度压到与「当前任务」卡对齐 */
   gap: var(--sp-2) var(--sp-4);
+  /* 卡内只有本网格一个主体：余下高度由它接手，'auto' 会让余量留在卡底 */
+  flex: 1 1 auto;
+  min-height: 0;
 }
 /* 容器放在外层卡上：容器查询不能样式化容器自身，而 .player-card 自身列向要随窄栏改 */
 .viewer-card { container-type: inline-size; }
@@ -1128,9 +1333,10 @@ table.grid tbody tr:hover { background: var(--bg-raised); }
 .meta.accent, .meta.accent b { color: var(--accent); }
 /* 等宽标签：当前映射等路径类值，长路径可自然换行 */
 .meta.mono b { font-family: var(--mono); font-weight: var(--fw-medium); white-space: normal; word-break: break-all; }
-/* 动作行：「选择头像 | 指定替换 | 重掷替换 | 送生图」四枚按钮等分占满一行；
+/* 动作行：「选择替换的头像 | 还原替换 | 重掷替换 | AI作图」四枚按钮等分占满一行；
+   贴卡底（align-self: end，配合网格末行的 1fr）——与批量替换卡的主操作行同一水平线；
    内边距收一档（--sp-6 → --sp-4）：半宽卡下四枚等分仍窄，默认内边距会把文字挤溢出 */
-.replace-actions { grid-area: actions; display: flex; gap: var(--sp-3); }
+.replace-actions { grid-area: actions; display: flex; align-self: end; gap: var(--sp-3); }
 .replace-actions > .btn { flex: 1; min-width: 0; padding-inline: var(--sp-4); white-space: nowrap; }
 /* 「送生图」：已是数据源时主题色描边高亮 */
 .gen-src-btn.on { border-color: var(--accent); color: var(--accent); }
@@ -1145,6 +1351,9 @@ table.grid tbody tr:hover { background: var(--bg-raised); }
 .ok-text { color: var(--ok); }
 .flex-1 { flex: 1; }
 .w-full { width: 100%; }
+/* 靠右对齐：列表行尾的操作钮（删除/新增）用它推到行尾，
+   不再为每个按钮各起一个只写 margin-left:auto 的类 */
+.ml-auto { margin-left: auto; }
 .mono { font-family: var(--mono); }
 /* 图标统一 13px（Icon 组件无内置尺寸时的默认档） */
 .ic {

@@ -15,7 +15,7 @@
  * 【每页行数 = 布局自适应，无行数常量】传入 opts.pane（恒渲染的 .table-pane）即开启：
  * 面板装得下几行，每页就是几行。行数 = floor((.table-scroll.clientHeight − --table-head-h) / --table-row-h)
  * （clientHeight 是浏览器布局后的实测值，工具条一排/两排、常驻横滚条占位都已自动扣好；表头与行高
- * 统一为 38px，常驻横滚条槽位由卡片底部留白抵消，行数不随横向溢出与否变化）。
+ * 统一为 36px，常驻横滚条槽位由卡片底部留白抵消，行数不随横向溢出与否变化）。
  * ResizeObserver 只随高度变化重算——本地切片零成本。
  *
  * 【换代】resetKey 变化 → 复位（回第 1 页、清搜索、作废在途响应）+ 重取全量；
@@ -180,7 +180,7 @@ export class PagedResource<T> {
   /**
    * 面板装得下几行，每页就是几行。直接读 .table-scroll 的实测 clientHeight——
    * 工具条一排/两排（窄栏 flex 换行）、常驻横滚条占位，浏览器布局时都已扣除，
-   * JS 不再维护固定区减法常数。表头用独立令牌 --table-head-h（现与行高同为 38px）；
+   * JS 不再维护固定区减法常数。表头用独立令牌 --table-head-h（现与行高同为 36px）；
    * 常驻横滚条槽位由卡片底部留白抵消，行数不随横向溢出与否变化。
    */
   #measure(pane: HTMLElement): void {

@@ -6,7 +6,7 @@
   import { message } from "@tauri-apps/plugin-dialog"; // 「加入队列」成功提示（与 ImageAiPanel 保存同款）
   import { appStore, basedValue, filterPlayers, personKindGroup, resetRosterView, rowFormatOf, tip } from "../../stores/app.svelte";
   import { rosterStore, useRoster, useRosterError } from "../../stores/roster.svelte"; // 名单全量共享源（与单人替换卡同一份）
-  import { ui } from "../../stores/ui.svelte"; // 「送生图」要切到 AI 生成头像工作台
+  import { ui } from "../../stores/ui.svelte"; // 「去抽图」要切到 AI 生成头像工作台
   import {
     enqueuePlayers,
     imageaiStore,
@@ -26,7 +26,7 @@
   // 名单卡在存档台与替换台都是 .content 的全宽子项，且复用同一实例；列集/列宽不做任何
   // 工作台特化（旧的 dense 精简列集已随替换台改全宽而移除）
   // 拓展列开关（原「次要列」）：打开补齐拓展字段列（拓展名单共 18 列），收起只留基础字段列。
-  // 基础字段列（UID/姓名/国籍/第二国籍/发色/肤色/族裔码）与勾选/头像/送生图恒显示，不受它影响。
+  // 基础字段列（UID/姓名/国籍/第二国籍/发色/肤色/族裔码）与勾选/头像/去抽图恒显示，不受它影响。
   // 默认展开；真实值由 appStore.rosterViewState.extCols 持久化并恢复。
   let extCols = $state(true);
   // 拓展字段列是否上屏：两处都由开关控制（存档台也收起开关，工具条组件与替换台对齐）
@@ -229,7 +229,7 @@
     }
   }
 
-  // ---- 行尾「送生图」数据源入口 -------------------------------------------------------------------------------------
+  // ---- 行尾「去抽图」数据源入口 -------------------------------------------------------------------------------------
   /** 设为生图数据源并切 ui.workbench 去 AI 工作台；不碰 appStore.rtfPreview（Tab 选择是两工作台共享态，
    *  切回来仍停在原 Tab；但表内页码/搜索/排序是组件本地态，随本组件卸载回到初始） */
   function sendToGenerate(r: PlayerRecord) {
@@ -318,11 +318,11 @@
         </label>
       {/if}
       <!-- 加入队列：按全部筛选结果中勾选数计数（口径见脚本内注释），无勾选时禁用；排在随机人筛选右侧 -->
-      <button class="btn sm" disabled={selectionStats.selected === 0} onclick={onEnqueue}>
+      <button class="btn" disabled={selectionStats.selected === 0} onclick={onEnqueue}>
         {t.gen.queue.addBtn(selectionStats.selected)}
       </button>
       <!-- 拓展列开关（仅拓展名单显示）：打开补齐拓展字段列（共 18 列），
-           收起只留基础字段列；基础字段列与勾选/头像/送生图不受开关影响。
+           收起只留基础字段列；基础字段列与勾选/头像/去抽图不受开关影响。
            存档台/替换台工具条组件对齐，默认展开，状态由 appStore.rosterViewState.extCols 持久化 -->
       {#if hasDetailed}
         <label class="switch">
@@ -349,7 +349,7 @@
     <div class="table-scroll">
       <table class="grid">
         <!-- 列宽档位见 style 的列宽分区：长文本列（姓名/俱乐部/所在地）吃剩余空间，码值/数值列收窄居中
-             首列勾选框与末列「送生图」都是固定窄列；
+             首列勾选框与末列「去抽图」都是固定窄列；
              列槽位与下方 thead/tbody 的条件一一对应（拓展字段列由「拓展列」开关控制） -->
         <colgroup>
           <col class="w-sel" />
@@ -433,7 +433,7 @@
               use:tip={t.table.colEth}>{t.table.colEth}{@render sortIcon("ethnicityCode")}</th
             >
             <!-- 拓展字段列（仅拓展名单有，由「拓展列」开关控制）：顺序=肤色/随机人/性别/年龄/
-                 身高/俱乐部/所在地(偏好工作)/能力/潜力/R.C.A。基础字段列与勾选/头像/送生图恒显示 -->
+                 身高/俱乐部/所在地(偏好工作)/能力/潜力/R.C.A。基础字段列与勾选/头像/去抽图恒显示 -->
             {#if hasDetailed && showExt}
               <th class="static c">{t.table.colSkin}</th>
               <th class="static c">{t.table.colNewgen}</th>
@@ -448,7 +448,7 @@
               <th class="static c">{t.table.colPa}</th>
               <th class="static c">{t.table.colRca}</th>
             {/if}
-            <!-- 末列「送生图」操作列：基础/拓展名单都有，表头留白（按钮自带读屏文案） -->
+            <!-- 末列「去抽图」操作列：基础/拓展名单都有，表头留白（按钮自带读屏文案） -->
             <th class="static c" use:tip={t.gen.source.sendBtn}></th>
           </tr>
         </thead>
@@ -469,7 +469,8 @@
               <td>{r.secNat}</td>
               <td use:tip={r.name}>{r.name}</td>
               <!-- 头像列恒显示（紧跟姓名）：按 UID 从后端快照/映射缓存取图，无映射或图不在包内显示 — -->
-              <td class="c">
+              <!-- av：头像格（line-height:0 消除基线降部，见 app.css 的 td.av） -->
+              <td class="c av">
                 <!-- 缩略图 + 悬停/点击放大气泡：加载与交互都在共用组件里，这里只交路径与图片 URL -->
                 <AvatarThumb
                   itemKey={r.uid}
@@ -501,7 +502,7 @@
                 <td class="c">{d?.pa || "—"}</td>
                 <td class="c">{d?.rca || "—"}</td>
               {/if}
-              <!-- 行尾「送生图」：设为数据源并切到 AI 生图；已是数据源的球员按钮变「已选」描边高亮 -->
+              <!-- 行尾「去抽图」：设为数据源并切到 AI 生图；已是数据源的球员按钮变「已选」描边高亮 -->
               <td class="c">
                 <button
                   class="btn sm gen-send"
@@ -531,7 +532,7 @@
   /* 注：.newgen-filter（随机人筛选）已收进 app.css 表格章节——名单/快照两表共用 */
 
   /* ---- 列宽（auto 布局下为建议宽度，姓名/俱乐部/所在地会分吃剩余空间；总宽超出则横向滚动）----
-     恒显示 10 列（勾选/UID/国籍/第二国籍/姓名/发色/肤色/族裔码/头像/送生图）建议宽合计 ≈598
+     恒显示 10 列（勾选/UID/国籍/第二国籍/姓名/发色/肤色/族裔码/头像/去抽图）建议宽合计 ≈598
      （码值三列表头即 40/40/52，实际 ≈610）≤ 窄栏 ≈621，替换台默认不横滚——为此把勾选/国籍/第二国籍/
      姓名/头像各收了几个像素（头像列由拓展列转为恒显示）；打开「拓展列」后追加拓展字段列（共 18 列），
      此时横滚是预期行为。UID 建议宽按表头「UID（N 条）」实测需求定（文字 ≈87 + 内边距 16 + 排序箭头 14），不能再收 */
@@ -572,7 +573,7 @@
     width: 56px;
   }
   .w-gen {
-    width: 64px; /* 行尾「送生图」按钮列：固定窄列 */
+    width: 64px; /* 行尾「去抽图」按钮列：固定窄列 */
   }
   /* 已是数据源的行按钮：主题色描边高亮（两主题各自取色） */
   .gen-send.on {

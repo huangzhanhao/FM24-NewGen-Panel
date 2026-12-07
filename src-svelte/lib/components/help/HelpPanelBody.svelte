@@ -140,7 +140,7 @@
       {#if query}
         <button
           type="button"
-          class="search-clear"
+          class="icon-btn xs search-clear"
           aria-label={t.help.clearSearch}
           onclick={() => {
             query = "";
@@ -163,7 +163,7 @@
       {#each filtered as entry (entry.id)}
         {@const n = entries.findIndex((e) => e.id === entry.id) + 1}
         <button
-          class="nav-item"
+          class="list-item sm nav-item"
           class:current={activeId === entry.id}
           aria-current={activeId === entry.id ? "location" : undefined}
           onclick={() => jumpTo(entry.id)}
@@ -307,7 +307,7 @@
 
   .help-tabs button {
     flex: none;
-    padding: var(--sp-2) var(--sp-5);
+    padding: 2px var(--sp-5);
   }
 
   .help-search {
@@ -324,12 +324,6 @@
   .search-clear {
     position: absolute;
     right: var(--sp-1);
-    display: grid;
-    place-items: center;
-    width: var(--control-h-xs);
-    height: var(--control-h-xs);
-    border: none;
-    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text-3);
     cursor: pointer;
@@ -358,17 +352,12 @@
     background: var(--bg-inset);
   }
 
+  /* 几何已由全局 .list-item 接管；此处保留三条差异：顶部对齐（条目内含多行说明）、
+     略小的圆角、横向不拉伸（窄屏变横排时按内容宽） */
   .nav-item {
-    display: flex;
     align-items: flex-start;
-    gap: var(--sp-2);
     flex: none;
-    width: 100%;
-    padding: var(--sp-2) var(--sp-3);
-    border: 1px solid transparent;
     border-radius: var(--radius-sm);
-    background: none;
-    color: var(--text-2);
     font-size: var(--fs-sm);
     line-height: 1.5;
     text-align: left;
@@ -434,7 +423,7 @@
     gap: var(--sp-3);
     margin: 0;
     color: var(--text-1);
-    font-size: var(--fs-xl);
+    font-size: var(--fs-lg);
     font-weight: var(--fw-semibold);
     line-height: 1.4;
   }

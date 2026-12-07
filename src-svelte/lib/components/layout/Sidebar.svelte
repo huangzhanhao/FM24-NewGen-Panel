@@ -236,10 +236,10 @@
     <div class="brand-text">
       <div class="brand-name">{t.brand}</div>
       <div class="brand-sub">
-        <span class="brand-ver">{t.app.brandVer}</span>
+        <span class="pill-btn ver">{t.app.brandVer}</span>
         <!-- 主题切换：深色=月亮+「深色」，浅色=太阳+「浅色」；选择记忆在 localStorage -->
         <button
-          class="theme-switch"
+          class="pill-btn theme theme-switch"
           onclick={toggleTheme}
           use:tip={t.theme.switchTo(ui.theme === "dark" ? "light" : "dark")}
         >
@@ -311,7 +311,7 @@
           >{t.sidebar.notActivated}</button
         >
         <button
-          class="btn danger-solid"
+          class="btn danger"
           disabled
           use:tip={t.sidebar.noProfileNoDelete}
           >{t.sidebar.noProfileNoDelete}</button
@@ -325,7 +325,7 @@
           use:tip={t.sidebar.activateHint(appStore.selectedProfile)}
           >{t.sidebar.activateBtn}</button
         >
-        <button class="btn danger-solid" onclick={deleteProfile} disabled={busy}
+        <button class="btn danger" onclick={deleteProfile} disabled={busy}
           >{t.sidebar.deleteCurrentProfile}</button
         >
       {:else}
@@ -333,7 +333,7 @@
         <button class="btn" disabled use:tip={t.sidebar.activeAlreadyHint}
           >{t.sidebar.activated}</button
         >
-        <button class="btn danger-solid" onclick={deleteProfile} disabled={busy}
+        <button class="btn danger" onclick={deleteProfile} disabled={busy}
           >{t.sidebar.deleteCurrentProfile}</button
         >
       {/if}
@@ -435,21 +435,21 @@
       <ul>
         <li>
           <button
-            class="lang-opt"
+            class="list-item sm lang-opt"
             class:current={ui.lang === "zh-CN"}
             onclick={() => pickLang("zh-CN")}>{t.lang.zhCN}</button
           >
         </li>
         <li>
           <button
-            class="lang-opt"
+            class="list-item sm lang-opt"
             class:current={ui.lang === "zh-TW"}
             onclick={() => pickLang("zh-TW")}>{t.lang.zhTW}</button
           >
         </li>
         <li>
           <button
-            class="lang-opt"
+            class="list-item sm lang-opt"
             class:current={ui.lang === "en"}
             onclick={() => pickLang("en")}>{t.lang.en}</button
           >

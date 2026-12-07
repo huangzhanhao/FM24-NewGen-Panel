@@ -82,7 +82,9 @@
     line-height: 0;
     cursor: zoom-in;
   }
-  /* 无图占位盒：几何对齐缩略图（高 30、最小宽 30、最大宽 60），文案居中弱化 */
+  /* 无图占位盒：几何对齐缩略图（高 30、最小宽 30、最大宽 60），文案居中弱化。
+     行高显式复位：所在单元格（td.av）把 line-height 压到 0 来消除基线降部，
+     这里若继承 0，占位文案的行盒会塌成 0（align-items:center 虽仍居中，但文字度量不参与排布） */
   .thumb-ph {
     display: inline-flex;
     align-items: center;
@@ -93,6 +95,7 @@
     padding: 0 var(--sp-1);
     color: var(--text-3);
     font-size: var(--fs-xs);
+    line-height: 1.2;
     white-space: nowrap;
   }
 </style>

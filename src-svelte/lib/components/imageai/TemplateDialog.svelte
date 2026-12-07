@@ -111,7 +111,7 @@
           <p class="vars-hint">{t.gen.templateVariables}</p>
           <div class="var-chips">
             {#each VARIABLE_HINTS as [key, label] (key)}
-              <button type="button" class="chip" use:tip={`{{${key}}}`} onclick={() => insertVar(key)}>
+              <button type="button" class="pill-btn chip" use:tip={`{{${key}}}`} onclick={() => insertVar(key)}>
                 {label}
               </button>
             {/each}

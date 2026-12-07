@@ -28,7 +28,7 @@
 
 <div class="pager">
   <button
-    class="btn"
+    class="btn sm"
     onclick={() => (page = Math.max(0, page - 1))}
     disabled={page === 0}
     use:tip={t.table.prevPage}
@@ -37,7 +37,7 @@
   </button>
   <span>{t.table.pageOf(page + 1, totalPages)}</span>
   <button
-    class="btn"
+    class="btn sm"
     onclick={() => (page += 1)}
     disabled={page + 1 >= totalPages}
     use:tip={t.table.nextPage}
@@ -58,7 +58,7 @@
       aria-label={t.table.gotoAria}
     />
     <span>{t.table.gotoSuffix}</span>
-    <button class="btn" onclick={gotoPage}>{t.table.gotoBtn}</button>
+    <button class="btn sm" onclick={gotoPage}>{t.table.gotoBtn}</button>
   </span>
 </div>
 
@@ -82,11 +82,14 @@
     padding-left: var(--sp-2);
     border-left: 1px solid var(--hairline);
   }
-  /* 页码输入框：紧凑居中（覆盖全局 text 输入框的纵向内边距、默认宽度与 30px 控件高度） */
+  /* 页码输入框：与小档按钮同高（26px），与同排的「跳转」按钮落在同一基线。
+     全局 text 输入框是 30px 标准档；这里覆盖宽度与内边距后，高度由 --control-h-sm 兜住——
+     12px 字 + 3px 内边距 ×2 + 1px 边框 ×2 = 24px，min-height 补到 26px，
+     内容在框内自动居中，不再让输入框比旁边的按钮矮 2px */
   .pager-jump .jump-input {
     width: 44px;
     min-width: 0;
-    min-height: 0;
+    min-height: var(--control-h-sm);
     padding: 3px var(--sp-2);
     text-align: center;
     font-size: var(--fs-sm);

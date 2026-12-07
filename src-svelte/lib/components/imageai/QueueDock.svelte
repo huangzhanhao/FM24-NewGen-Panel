@@ -334,7 +334,10 @@
       return;
     }
     expandedId = e.id;
-    if (thumbs[e.id] || !e.images?.length) return;
+    // 捕获本次展开行：await 期间用户可能先点 A 再点 B，A 的逐张读取后到时不能再写回 A 的缩略图
+    // （旧行用户已离开，留着只会占内存，并让后续错误提示串到旧上下文）。
+    const targetId = e.id;
+    if (thumbs[targetId] || !e.images?.length) return;
     // 逐张独立成败：Promise.all 一处失败会让整批 reject，已建好的 URL 无人回收（整批泄漏）。
     // 读不出的图留空串占位，其余照常展示。
     const loaded: { id: string; url: string; path: string }[] = [];
@@ -348,11 +351,11 @@
         }
         loaded.push({ id: im.id, url, path: im.path });
       }
-      if (!entries.some((en) => en.id === e.id)) {
-        for (const im of loaded) if (im.url) URL.revokeObjectURL(im.url); // 展开期间条目已被移除/重试：立即回收，不回写
+      if (expandedId !== targetId || !entries.some((en) => en.id === targetId)) {
+        for (const im of loaded) if (im.url) URL.revokeObjectURL(im.url); // 已切到别行/条目已被移除或重试：立即回收，不回写
         return;
       }
-      thumbs[e.id] = loaded;
+      thumbs[targetId] = loaded;
     } catch (err) {
       // 兜底：任何未预期异常都要把已建的 URL 收掉，再把错误交给统一出口
       for (const im of loaded) if (im.url) URL.revokeObjectURL(im.url);
@@ -586,7 +589,7 @@
                   {/if}
                   <button
                     type="button"
-                    class="btn sm thumb-save"
+                    class="btn sm w-full"
                     use:tip={t.gen.queue.saveImage}
                     onclick={() => void saveGeneratedImageAs(im.id, im.path)}
                   >
@@ -612,7 +615,9 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    /* 覆盖 .pcard 的卡内段间距时必须保持同值：子项已不带外边距（app.css 的 .pcard > *），
+       这里若退回 2px，坞内各段会只剩 2px 缝 */
+    gap: var(--sp-2);
   }
   .toolbar {
     display: grid;
@@ -834,9 +839,6 @@
     border: 1px dashed var(--hairline-2);
     border-radius: var(--radius-md);
     color: var(--text-3);
-  }
-  .thumb-save {
-    width: 100%;
   }
   .dock-empty {
     flex: 1;

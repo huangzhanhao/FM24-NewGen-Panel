@@ -43,6 +43,9 @@
   } | null>(null);
   // 头像标识 → 解析结果缓存（同一次浏览反复悬停不重复走 IPC/读图）
   const cache = new Map<string, AvatarEntry>();
+  // 缓存代次：切组/销毁即 +1。在途 resolve 回来时代次已变就自行回收 blob 且不写缓存——
+  // popToken 只管「当前气泡」的回填，管不了这份比气泡活得久的缓存。
+  let cacheEpoch = 0;
   let popToken = 0; // 每次打开自增，快速来回悬停时丢弃过期的异步回填
   let hoverTimer: ReturnType<typeof setTimeout> | undefined;
   // 气泡的锚（触发按钮）：只在定位重算时读，不需要响应式，因此用普通变量
@@ -50,6 +53,7 @@
 
   /** 释放缓存里的全部 blob 并清空（blob URL 不随组件消失而回收，切组与卸载都得做） */
   function releaseCache() {
+    cacheEpoch++;
     for (const e of cache.values()) {
       if (e.url) URL.revokeObjectURL(e.url);
     }
@@ -91,11 +95,18 @@
   async function loadEntry(key: string): Promise<AvatarEntry> {
     const cached = cache.get(key);
     if (cached) return cached;
+    const epoch = cacheEpoch;
     let entry: AvatarEntry;
     try {
       entry = await resolve(key);
     } catch (e) {
       entry = { url: null, err: String(e) }; // 如「请先选择头像包目录」
+    }
+    if (epoch !== cacheEpoch) {
+      // 切组/销毁后的迟到结果：缓存已被清空，组件可能已不存在，没人再替它 revoke。
+      // 这里就地回收并拒绝入缓存，避免切组后同 key 命中上一组的图。
+      if (entry.url) URL.revokeObjectURL(entry.url);
+      return entry;
     }
     cache.set(key, entry);
     return entry;
@@ -224,7 +235,7 @@
     </div>
     <div class="pop-cap mono" use:tip={pop.key}>{pop.key}</div>
     {#if pop.pin}
-      <button type="button" class="pop-x" aria-label={t.table.avatarClose} onclick={close}>
+      <button type="button" class="icon-btn sm pop-x" aria-label={t.table.avatarClose} onclick={close}>
         <Icon name="x" stroke={2.2} />
       </button>
     {/if}
@@ -248,7 +259,8 @@
   /* 气泡底部的头像标识原文：超长省略，悬停看全文 */
   .pop-cap { margin-top: var(--sp-2); font-size: var(--fs-xs); color: var(--text-3); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* 钉住态关闭钮：20×20 表面色小圆角钮，悬停转危险色，两主题均清晰 */
-  .pop-x { position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; display: grid; place-items: center; border: 1px solid var(--hairline-2); border-radius: var(--radius-sm); background: var(--bg-surface); color: var(--text-2); line-height: 1; cursor: pointer; transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out); }
+  /* 关闭钮：几何走全局 .icon-btn.sm（20px 方钮），本处只保留浮层定位与边框配色 */
+  .pop-x { position: absolute; top: 4px; right: 4px; border: 1px solid var(--hairline-2); background: var(--bg-surface); color: var(--text-2); line-height: 1; }
   .pop-x :global(svg) { width: 11px; height: 11px; }
   .pop-x:hover { background: var(--danger-soft); border-color: var(--danger); color: var(--danger); }
 </style>

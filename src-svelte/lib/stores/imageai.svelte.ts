@@ -644,7 +644,7 @@ export async function applyTemplate(id: string) {
   }
 }
 
-/** 设定生图数据源球员（名单行「送生图」与单人预览「送生图」共用入口）：
+/** 设定生图数据源球员（名单行「去抽图」与单人预览「AI作图」共用入口）：
  *  随即用后端按该球员记录组装一版提示词回填输入框（含本轮随机细节），供用户查看与修改。 */
 export function setSourcePlayer(uid: string, name: string) {
   imageaiStore.sourcePlayer = { uid, name };
@@ -654,11 +654,16 @@ export function setSourcePlayer(uid: string, name: string) {
 /** 重掷内核：组装 → 竞态守卫 → 回填。`isCurrent` 判定「结果回来时 uid 是否仍是当前操作对象」，
  *  异步期间用户切了数据源/换了核对行就丢弃结果，避免把 A 的提示词写进 B 的框。 */
 async function rerollCore(uid: string, isCurrent: () => boolean) {
+  // 与 applyTemplate 的 templateSeq 同理：切模板改的只是 templateId，uid 守卫看不出来。
+  // 捕获发起时的模板，回来后连同 uid 一起校验，旧模板结果不再覆盖新模板正文。
+  const templateId = imageaiStore.templateId;
   try {
     if (!imageaiStore.config) await loadImageState();
-    if (!isCurrent()) return;
-    const rendered = await api.previewPrompt(uid, imageaiStore.templateId);
-    if (!isCurrent()) return;
+    if (!isCurrent() || imageaiStore.templateId !== templateId) return;
+    const rendered = await api.previewPrompt(uid, templateId);
+    if (!isCurrent() || imageaiStore.templateId !== templateId) return;
+    // 缺占位符时保留框内原文，不用半截文本覆盖用户的编辑（generate 会显式抛错，重掷是后台行为，静默跳过）。
+    if (rendered.missing.length > 0) return;
     imageaiStore.prompt = rendered.text;
     imageaiStore.promptDefaults = rendered.defaulted;
     imageaiStore.promptDirty = false;

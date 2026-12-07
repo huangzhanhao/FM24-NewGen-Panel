@@ -199,7 +199,7 @@
         </label>
       {/if}
       <!-- 加入队列：按全部筛选结果中勾选数计数（与名单预览同口径），无勾选时禁用 -->
-      <button class="btn sm" disabled={selectedCount === 0} onclick={onEnqueue}>
+      <button class="btn" disabled={selectedCount === 0} onclick={onEnqueue}>
         {t.gen.queue.addBtn(selectedCount)}
       </button>
       <!-- 分页器（含快速跳页）与名单预览共用同一组件，样式/行为单点维护 -->
@@ -256,9 +256,9 @@
               </td>
               <td class="mono">{e.uid}</td>
               <td class="mono path" use:tip={e.relPath}>{e.relPath}</td>
-              <td>
-                <!-- 缩略图 + 悬停/点击放大气泡：加载与交互都在共用组件里（与名单预览头像列同款）；
-                     路径/缩略图按行键取（重复 UID 不串图），气泡的展示文案仍用 uid -->
+              <!-- c av：与名单预览的头像列同款（居中 + line-height:0 消除基线降部，见 app.css 的 td.av）。
+                   缩略图与放大气泡走共用组件，路径/缩略图按行键取（重复 UID 不串图），气泡文案仍用 uid -->
+              <td class="c av">
                 <AvatarThumb
                   itemKey={e.uid}
                   url={blobs.urls[keyOf(e)]}
@@ -274,7 +274,8 @@
     </div>
   {:else}
     <div class="empty">
-      <Icon name={paged.search ? "search" : "file"} stroke={1.8} />
+      <!-- 图标与文案同判据：防抖 250ms 内草稿已输入但 search 未生效，图标也得显示「搜索无匹配」 -->
+      <Icon name={paged.search || paged.searchDraft.trim() ? "search" : "file"} stroke={1.8} />
       <p>{paged.search || paged.searchDraft.trim() ? t.snapshot.noMatchHint : t.snapshot.emptyHint}</p>
     </div>
   {/if}

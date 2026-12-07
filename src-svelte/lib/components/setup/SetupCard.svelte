@@ -150,11 +150,21 @@
   /** [读取快照]（头像包 / 存档两行 config.xml 共用）：解析传入的 XML 并在快照预览中展示 */
   async function readXml(xmlPath: string) {
     if (!xmlPath) return;
+    // 捕获发起时的作用域：大快照解析期间用户可能切档/切组，旧结果不能把「已读」记到新档头上
+    // （与 checkIntegrity 的路径比对同一套护栏）。
+    const profile = snap?.currentProfile;
+    const group = snap?.currentGroup;
+    const stale = () => {
+      const now = appStore.displaySnapshot;
+      return now?.currentProfile !== profile || now?.currentGroup !== group;
+    };
     try {
       await runTask(t.setup.viewConfigBtn, () => api.readSnapshot(xmlPath));
+      if (stale()) return; // 作用域已变：不标记已读、不切 Tab
       markSnapshotRead(xmlPath); // 记已读路径 + 触发快照预览重载（标记单点见 store，与替换收尾共用）
       appStore.rtfPreview = "snapshot"; // 切到快照 Tab（两工作台共享：替换台也同步看到）
     } catch (e) {
+      if (stale()) return; // 已经换档/换组：这条错误不再打扰用户
       await showError(e);
     }
   }
@@ -424,7 +434,7 @@
     })}
     <!-- 底部状态区：高度由卡内令牌锁死（--setup-status-h，26px）——
          无组引导 / 完整性结论都放在这里，且区内高度受限（单行省略、悬停看全文），
-         不论出现哪条提示，本卡总高都不变（--task-min-h = 290），下层名单卡高度因此恒定。
+         不论出现哪条提示，本卡总高都不变（--task-min-h = 280），下层名单卡高度因此恒定。
          完整性结论行更高时由该区承载，卡片高度只在该临时状态下略增（名单卡下限见 --roster-min-h） -->
     <div class="setup-status">
       {#if scanFail}
@@ -477,8 +487,8 @@
 {/if}
 
 <style>
-  /* 本卡高度由 --task-min-h = 290 兜底，与替换台顶区同高。
-       卡片统一 padding:10/16、内部统一 gap:2 + 直接子项 margin:2；
+  /* 本卡高度由 --task-min-h = 280 兜底，与替换台顶区同高。
+       卡片统一 padding 12/18、内部统一 gap 6（段间距单点，子项不再带外边距）；
        不再为单行单独累加外边距，底部状态区仍锁 --setup-status-h（26px）。 */
   .setup-card {
     min-height: var(--task-min-h);

@@ -1,5 +1,5 @@
 <!-- SourcePlayerCard · 数据源单人档案卡（左栏）：当前数据源球员的头像/资料胶囊 + 台内 UID 查询 + 「生成」
-     三个来源都写 imageaiStore.sourcePlayer：名单行「送生图」、单人替换「送生图」、本卡 UID 查询
+     三个来源都写 imageaiStore.sourcePlayer：名单行「去抽图」、单人替换「AI作图」、本卡 UID 查询
      「生成」经 ongenerate 转发父级主 CTA 链路（单张接口）；批量入队只走名单工具行与常驻队列卡
      头像装载、资料 effect 与 UID 查询态都住在本地 -->
 <script lang="ts">
@@ -26,7 +26,10 @@
   const srcAvatars = createAvatarSource();
   $effect(() => {
     const uid = shownUid;
-    srcAvatars.clear(); // 换数据源立即清场：旧球员的头像不该闪现在新卡上
+    // 作用域失效键：切组或替换收尾后同一 UID 的头像路径可能已变，必须重取（与 QueueDock 的 infoCache 同口径）。
+    void appStore.snapshot?.currentGroup;
+    void appStore.snapshotVersion;
+    srcAvatars.clear(); // 换数据源/换组立即清场：旧球员或旧包的头像不该闪现在新卡上
     if (uid) void srcAvatars.load([uid]);
   });
 
@@ -173,7 +176,7 @@
          + sizeError + promptOver），否则点下去父级直接 return，按钮看起来可点却毫无反应。 -->
     {#if !preview}
       <button
-        class="btn primary src-generate"
+        class="btn primary w-full"
         disabled={imageaiStore.generating ||
           imageaiStore.queueRunning ||
           imageaiStore.queueBorrowing ||
@@ -232,8 +235,5 @@
   /* 胶囊行本身不留上下 margin；需要留白时用最小高度占据（26px 胶囊 + 10px 留白） */
   .src-card .meta-row {
     min-height: calc(var(--control-h-sm) + var(--sp-4));
-  }
-  .src-generate {
-    width: 100%;
   }
 </style>

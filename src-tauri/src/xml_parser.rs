@@ -36,8 +36,11 @@ static RECORD_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// 写前备份的保留份数：`config_backup_*.xml`（头像包目录）与 `<快照词干>_backup_*.xml`
-///（`.user/<存档>/`）同一口径，均最多保留最近 5 份。
-const BACKUP_KEEP: usize = 5;
+///（`.user/<存档>/`）同一口径，均最多保留最近 10 份。
+/// 【为什么是 10】「还原替换」是沿备份链一次退一格，链上每一份就是可退的一步；
+/// 第 1 次点还原还要自己压一份栈（会把最老那份挤掉），故 5 份时实际只能退 4 步、10 份给到 9 步。
+/// 上限不能无限大：config.xml 单份可达数 MB，份数 × 头像包目录数会线性吃盘。
+const BACKUP_KEEP: usize = 10;
 
 /// config.xml 的 from 值：平铺（ethnicity 空）只写图名，否则 "种族/图名"。
 pub fn record_from(ethnicity: &str, image: &str) -> String {
@@ -462,13 +465,41 @@ fn append_record_line(text: &str, new_line: &str) -> Option<String> {
     insert_record_lines(text, &[new_line], &indent, nl)
 }
 
-
 /// 写前备份：`<前缀>_YYYYMMDD-HHMMSS.xml`，同一目录内仅保留最近 `BACKUP_KEEP` 份。
 /// 前缀用 ASCII 而非中文：FM 与各类脚本/同步盘处理非 ASCII 文件名更容易出岔子。
 /// config.xml 用前缀 `config_backup`；档景快照用 `<快照词干>_backup`（见 commands::sync_group_snapshot）。
 pub fn rotate_backup(src: &Path, dir: &Path, prefix: &str) -> Result<PathBuf, String> {
     let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
-    let backup = dir.join(format!("{prefix}_{ts}.xml"));
+    // 【同一秒内多次写档】时间戳只到秒，同秒第二次会撞上刚写的那份文件名，`fs::copy` 直接把它盖掉
+    // ——备份反而丢了内容（还原替换的「压栈 + 下一步写档」就可能连着发生在同一秒）。
+    // 撞名就加 `_02/_03…` 后缀：后缀接在时间戳后面，`…-231500_02` 仍排在 `…-231500` 之后，
+    // 字典序=时间序不变。【为什么要补零】同秒超过 9 份时 `…_10` 的字典序会排到 `…_2` 前面，
+    // 而轮转清理正是按排序砍最旧——那就会先删掉较新的那份（BACKUP_KEEP=10 让这个上限更近）。
+    //
+    // 【为什么扫目录取「最大序号 + 1」而不是试「候选名是否存在」】轮转会把最旧那份删掉，
+    // 其中可能包括不带后缀的 `<前缀>_<秒>.xml`；只测 `exists()` 会在它被删后把同一个基础名
+    // 再发一次，这份新备份的字典序排到最前，下一次清理立刻又把它当最旧砍掉（序号来回打转）。
+    let stem_prefix = format!("{prefix}_{ts}");
+    let mut max_seq = 0usize;
+    let mut taken = false;
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.filter_map(|x| x.ok()) {
+            let n = e.file_name().to_string_lossy().to_string();
+            if !n.starts_with(&stem_prefix) || !n.ends_with(".xml") {
+                continue;
+            }
+            taken = true;
+            // 取时间戳之后那段（去掉 `.xml` 与分隔下划线）当序号；不带后缀的那份记 0。
+            let tail = n[stem_prefix.len()..n.len() - ".xml".len()].trim_start_matches('_');
+            max_seq = max_seq.max(tail.parse::<usize>().unwrap_or(0));
+        }
+    }
+    let backup = if taken {
+        // 序号至少从 2 起：`_01` 与被时间戳占掉的那个名字语义重复，只会让人误读。
+        dir.join(format!("{stem_prefix}_{:02}.xml", (max_seq + 1).max(2)))
+    } else {
+        dir.join(format!("{stem_prefix}.xml"))
+    };
     fs::copy(src, &backup).map_err(|e| e.to_string())?;
     // 【上层只看到「写前备份=是」】具体落在哪个文件、又清理了哪些旧备份，都只有这里知道；
     // 用户复查「上次替换前那份 config.xml」时全靠这条日志给出确切的文件名。
@@ -518,14 +549,27 @@ pub(crate) fn backup_rotation(config_path: &Path, img_dir: &Path) -> Result<(), 
 }
 
 /// 用 `src` 覆盖写档景快照 `snapshot_path`，覆盖前先把盘上的旧快照轮转备份到同目录。
-/// 三处覆盖点全部走这里（切档备份、替换收尾同步、单人微调回写）。
+/// 三处覆盖点走这里（切档备份、替换收尾同步、单人微调回写）；「还原替换」走
+/// overwrite_snapshot_no_backup（同样覆盖，但不往撤销栈上再压一份）。
 /// 【为什么档景也要备份】它是 Preserve/Overwrite 的判据源，也是「本档在这个包上此前有哪些映射」的
 /// 唯一记录：config.xml 写坏了还有它能对照，而它自己被一次误替换、或一次被跳过的 restore 覆盖后，
 /// 就没有第二份可回了——原有的备份只覆盖 live 文件。
 /// 【为什么不做读取回退】备份只用于人工恢复，程序不去自动挑一份读：那等于把「猜哪份是对的」
 /// 变成默认行为。恢复失败只留 WARNING，用户可在 .user/<存档>/ 里自己看到这些备份。
 pub fn overwrite_snapshot(src: &Path, snapshot_path: &Path) -> Result<(), String> {
-    if snapshot_path.is_file() {
+    overwrite_snapshot_inner(src, snapshot_path, true)
+}
+
+/// 覆盖档景快照但**不**轮转备份——「还原替换」回退链上第 2 步起用它（见 commands::restore_single_face）。
+/// 【为什么只有第一步压栈】第一次点还原时先压一份「点还原之前」的状态（那是唯一不会自己留在备份里的
+/// 状态）；之后每退一步都不该再压：回退过程产生的中间态不是新历史，压进链里会把「上一次写档之前」
+/// 搅乱——下一次再按「更早一份」取就取不准，表现出来就是两个头像之间来回切。
+pub fn overwrite_snapshot_no_backup(src: &Path, snapshot_path: &Path) -> Result<(), String> {
+    overwrite_snapshot_inner(src, snapshot_path, false)
+}
+
+fn overwrite_snapshot_inner(src: &Path, snapshot_path: &Path, rotate: bool) -> Result<(), String> {
+    if rotate && snapshot_path.is_file() {
         let dir = snapshot_path.parent().ok_or("快照路径没有父目录")?;
         let stem = snapshot_path
             .file_stem()
@@ -1004,6 +1048,68 @@ mod tests {
         let backups = backups_in(dir.path(), "graphics_a_snapshot-1234abcd_backup_");
         assert_eq!(backups.len(), 1, "覆盖旧档景前应留下一份备份：{backups:?}");
         assert_eq!(fs::read_to_string(&backups[0]).unwrap(), "旧档景");
+    }
+
+    /// 还原用的覆盖：不轮转备份。否则下一次还原会把刚还原出来的状态当成「写档之前」，连点即来回切。
+    #[test]
+    fn overwrite_snapshot_no_backup_keeps_the_undo_stack() {
+        let dir = tempfile::tempdir().unwrap();
+        let snap = dir.path().join("graphics_a_snapshot-1234abcd.xml");
+        fs::write(&snap, "替换前").unwrap();
+        let live = dir.path().join("config.xml");
+        fs::write(&live, "替换后").unwrap();
+
+        overwrite_snapshot(&live, &snap).unwrap(); // 普通写档：把「替换前」压进撤销栈
+        assert_eq!(backups_in(dir.path(), "graphics_a_snapshot-1234abcd_backup_").len(), 1);
+
+        fs::write(&live, "替换前").unwrap();
+        overwrite_snapshot_no_backup(&live, &snap).unwrap(); // 还原：只覆盖，不压栈
+        assert_eq!(fs::read_to_string(&snap).unwrap(), "替换前");
+        let backups = backups_in(dir.path(), "graphics_a_snapshot-1234abcd_backup_");
+        assert_eq!(backups.len(), 1, "还原不得再轮转一份备份：{backups:?}");
+    }
+
+    /// 同一秒内的第二次写档不能覆盖上一份备份（撞名加后缀，且后缀仍按时间序排）。
+    #[test]
+    fn rotate_backup_twice_in_one_second_keeps_both() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("config.xml");
+        fs::write(&src, "第一份").unwrap();
+        let b1 = rotate_backup(&src, dir.path(), "config_backup").unwrap();
+        fs::write(&src, "第二份").unwrap();
+        let b2 = rotate_backup(&src, dir.path(), "config_backup").unwrap();
+
+        assert_ne!(b1, b2, "两次备份必须是两份不同的文件");
+        assert_eq!(fs::read_to_string(&b1).unwrap(), "第一份");
+        assert_eq!(fs::read_to_string(&b2).unwrap(), "第二份");
+        // 备份链按文件名排序 = 时间序：后写的那份必须排在后面
+        let mut names: Vec<PathBuf> = backups_in(dir.path(), "config_backup");
+        names.sort();
+        assert_eq!(names, vec![b1, b2]);
+    }
+
+    /// 轮转上限：超过 BACKUP_KEEP 份只留最新那些；同秒连写超过 9 次时顺序也不能乱
+    /// （后缀必须补零，否则 `_10` 排到 `_2` 前面，清理会先砍掉较新的那份）。
+    #[test]
+    fn rotate_backup_prunes_to_keep_and_keeps_time_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("config.xml");
+        // 多写 3 份：既要验证「多的被砍」，也要让同秒内超过 9 次（覆盖补零边界）
+        let total = BACKUP_KEEP + 3;
+        let mut written: Vec<PathBuf> = Vec::new();
+        for i in 0..total {
+            fs::write(&src, format!("第 {i} 份")).unwrap();
+            written.push(rotate_backup(&src, dir.path(), "config_backup").unwrap());
+        }
+
+        let left = backups_in(dir.path(), "config_backup"); // 已按文件名升序
+        assert_eq!(left.len(), BACKUP_KEEP, "只该留最近 {BACKUP_KEEP} 份：{left:?}");
+        // 留下来的必须恰是最新那几份，且排序 = 写入顺序（跨秒/同秒两种情形都成立）
+        assert_eq!(left, written[written.len() - BACKUP_KEEP..].to_vec());
+        // 被砍的是最旧的几份，它们的文件名不该再出现
+        for old in &written[..written.len() - BACKUP_KEEP] {
+            assert!(!left.contains(old), "最旧的 {old:?} 应已被轮转清理");
+        }
     }
 
     /// 目录内以 `prefix` 开头、以 .xml 结尾的文件（备份清单）。

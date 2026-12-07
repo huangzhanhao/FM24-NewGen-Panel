@@ -56,6 +56,8 @@ pub struct AppState {
     pub image: Arc<Mutex<Config>>,                         // 生图生效配置（image_ai.json + 默认双来源）
     pub image_keys: Arc<Mutex<HashMap<String, String>>>,   // 会话内的明文 Key（密文随配置行落盘，本表只缓存解密结果）
     pub queue: Arc<Mutex<gen_queue::QueueState>>,               // 批量生成队列（条目列表 + cancel 标志）
+    /// 「还原替换」的回退链游标（会话级，键 = 档 / 头像包目录 / UID；见 restore_single_face）
+    pub(crate) restore_cursor: Arc<Mutex<HashMap<RestoreKey, RestoreCursor>>>,
     pub data_dir: PathBuf,                                 // 应用数据目录（标准规则 data/rules/ 在其下）
 }
 
@@ -1319,44 +1321,7 @@ fn replace_single_face_impl(
     let Some((pack, image)) = xml_parser::parse_image_path_in_pack(&img_dir, &image_path) else {
         return Err("所选图片不在当前头像包内（或文件不存在），请从当前头像包目录或其子目录中选择图片".into());
     };
-    // 【先归位再改】live config.xml 全档共享，切档 restore 有静默跳过分支，跳过时 live 可能还是别档内容；
-    // 先按本档快照把 live 恢复一遍，这行替换才落在本档现有映射上。
-    // 快照不存在＝本档在此目录没有历史，live 归谁无从判断，宁可不改（报错让用户先跑替换）。
-    let snap = {
-        let pm = state.pm.lock().unwrap();
-        crate::paths::group_xml_path(&pm.user_cfg_path(), &pm.cur_prf, &img_dir)
-    };
-    if !snap.is_file() {
-        state.logger.warn("viewer", "单人换脸已跳过：当前档在此头像包目录下还没有存档快照");
-        return Err("当前存档在此头像包目录下还没有存档快照，无法确定本档的现有映射。请先执行一次替换后再微调。".into());
-    }
-    // 【原子恢复】目标是用户头像包里的 config.xml，直接 copy 是截断覆写：中途失败会让整包无脸，
-    // 而这里的失败本就只 WARN 后继续（见下），更不该把用户文件写成半截。
-    if let Err(e) = crate::json_store::copy_atomic(&snap, &Path::new(&img_dir).join("config.xml")) {
-        // 恢复失败不致命，退化为在 live 现况上改，但必须留痕。
-        state.logger.warn("viewer", format!("单人换脸前恢复本档现有映射失败，将按头像包当前内容继续：{e}"));
-    }
-    let hit = xml_parser::single_replacement(&uid, &pack, &image, Path::new(&img_dir), save_backup, insert_missing)?;
-    if hit {
-        // 同步内存映射缓存，保证预览与实际一致。
-        let mut cache = state.mapping_cache.lock().unwrap();
-        match cache.iter_mut().find(|m| m.uid == uid) {
-            Some(m) => {
-                m.ethnicity = pack.clone(); // 平铺时为空串，正常
-                m.image = image.clone();
-            }
-            // 新增行：缓存里也没有，补进去；否则预览还要等下一次整表解析才认。
-            None => cache.push(MappingEntry {
-                uid: uid.clone(),
-                ethnicity: pack.clone(),
-                image: image.clone(),
-            }),
-        }
-        drop(cache); // 下面要锁 snapshot_cache，先放开这把，避免无谓的嵌套持锁
-                     // 【微调写回本档快照】快照才是本档本组的现有映射，替换的保留/覆写判据取自它；
-                     // 不写回的话下一轮替换仍按微调前的快照判断，刚改的这行会被当成新球员重抽。
-        sync_live_to_snapshot(&state, &snap, &img_dir, &uid, &pack, &image);
-    }
+    let hit = apply_single_entry(state, &img_dir, &uid, &pack, &image, save_backup, insert_missing, true)?;
     if hit {
         state.logger.info("viewer", format!("单人换脸 {uid} → {}", xml_parser::record_from(&pack, &image)));
     }
@@ -1364,12 +1329,238 @@ fn replace_single_face_impl(
     Ok(hit)
 }
 
+/// 单人映射写盘的公共三步链（换脸与还原共用）：
+///   ① 本档快照归位 live —— live config.xml 全档共享，切档 restore 有静默跳过分支，
+///      跳过时 live 可能还是别档内容；先按本档快照覆盖一遍，这行改写才落在本档现有映射上。
+///      快照不存在＝本档在此目录没有历史，live 归谁无从判断，宁可不改（报错让用户先跑替换）。
+///   ② 只改该 UID 一行（`single_replacement` 自己负责写前备份轮转与原子写）。
+///   ③ 命中后同步内存映射缓存 + 本档快照 —— 快照是下一轮 Preserve/Overwrite 的判据源，
+///      不写回的话下一轮替换仍按改写前的快照判断。
+/// `rotate_snapshot`：写回快照时是否轮转备份。普通写档要（留一份「写之前」给还原用），
+/// 还原本身不要（否则它把自己刚还原出来的状态压成新栈顶，连点就在两态间来回切）。
+/// 【调用约定】调用方必须已持有 `RunningGuard`（写锁），本函数不再自行检查/占用。
+fn apply_single_entry(
+    state: &State<'_, AppState>,
+    img_dir: &str,
+    uid: &str,
+    pack: &str,
+    image: &str,
+    save_backup: bool,
+    insert_missing: bool,
+    rotate_snapshot: bool,
+) -> Result<bool, String> {
+    let snap = {
+        let pm = state.pm.lock().unwrap();
+        crate::paths::group_xml_path(&pm.user_cfg_path(), &pm.cur_prf, img_dir)
+    };
+    if !snap.is_file() {
+        state.logger.warn("viewer", "单人换脸已跳过：当前档在此头像包目录下还没有存档快照");
+        return Err("当前存档在此头像包目录下还没有存档快照，无法确定本档的现有映射。请先执行一次替换后再微调。".into());
+    }
+    // 【原子恢复】目标是用户头像包里的 config.xml，直接 copy 是截断覆写：中途失败会让整包无脸，
+    // 而这里的失败本就只 WARN 后继续（见下），更不该把用户文件写成半截。
+    if let Err(e) = crate::json_store::copy_atomic(&snap, &Path::new(img_dir).join("config.xml")) {
+        // 恢复失败不致命，退化为在 live 现况上改，但必须留痕。
+        state.logger.warn("viewer", format!("单人换脸前恢复本档现有映射失败，将按头像包当前内容继续：{e}"));
+    }
+    let hit = xml_parser::single_replacement(uid, pack, image, Path::new(img_dir), save_backup, insert_missing)?;
+    if hit {
+        // 同步内存映射缓存，保证预览与实际一致。
+        let mut cache = state.mapping_cache.lock().unwrap();
+        match cache.iter_mut().find(|m| m.uid == uid) {
+            Some(m) => {
+                m.ethnicity = pack.to_string(); // 平铺时为空串，正常
+                m.image = image.to_string();
+            }
+            // 新增行：缓存里也没有，补进去；否则预览还要等下一次整表解析才认。
+            None => cache.push(MappingEntry {
+                uid: uid.to_string(),
+                ethnicity: pack.to_string(),
+                image: image.to_string(),
+            }),
+        }
+        drop(cache); // 下面要锁 snapshot_cache，先放开这把，避免无谓的嵌套持锁
+        sync_live_to_snapshot(state, &snap, img_dir, uid, pack, image, rotate_snapshot);
+    }
+    Ok(hit)
+}
+
+/// 还原替换：沿「本档本组快照备份链」逐级往回退，**点一次退一步**。
+///
+/// 【备份链】overwrite_snapshot 每次写档前把旧快照轮转成 `<stem>_backup_<ts>.xml`
+/// （保留 BACKUP_KEEP 份），文件名含时间戳，字典序即时间序：末位是「最近一次写档之前」的状态，
+/// 再往前依次是更早各轮写档之前的状态。这条链就是回退的对象。
+///
+/// 【每次点击】第一次点：取链尾（最新备份）写回，同时**把「点还原之前」的状态压栈**——
+/// 那是整条链里唯一不会自己留在备份中的状态（它就是当下的快照），不压就会永久丢失；
+/// 之后每点一次：取「上次那份的更早一份」写回，**不压栈**（回退过程中产生的中间态若也压栈，
+/// 会把备份链搅乱，且下一次取「更早一份」就取不准了）。取不到更早的备份时返回 None。
+///
+/// 【为什么要会话游标】不能靠「取最新备份」推断上次退到哪：第一次点压栈后栈顶变成
+/// 「还原前」那份（比刚退到的目标还新），再按最新取就会原地打转——这正是 A↔B 循环 bug 的根。
+/// 游标记 (上次目标, 当时的栈顶)；栈顶若被新的写档换掉，说明历史已往前走，旧链作废、重新从栈顶开始。
+///
+/// 返回 Ok(None) = 已退到最早的一份备份；Ok(Some(record)) = 本次退到的映射。
+#[tauri::command]
+pub fn restore_single_face(
+    state: State<'_, AppState>,
+    uid: String,
+    save_backup: bool,
+    // 与换脸同一套作用域快照：确认时是哪个档/包，写锁内必须仍然是它
+    expect_profile: Option<String>,
+    expect_group: Option<String>,
+) -> Result<Option<String>, String> {
+    let Some(_write_guard) = RunningGuard::acquire(&state.running) else {
+        state.logger.warn("viewer", "还原替换被拒绝：其他写档任务正在进行");
+        return Err(BUSY_WRITING.into());
+    };
+    ensure_write_scope(&state, expect_profile.as_deref(), expect_group.as_deref())?;
+    let uid = uid.trim().to_string();
+    if uid.is_empty() {
+        return Err("没有选中球员，无法还原".into());
+    }
+    let (prf, img_dir, snap) = {
+        let pm = state.pm.lock().unwrap();
+        let group = pm.cur_group.clone().ok_or("当前没有选中组")?;
+        let snap = crate::paths::group_xml_path(&pm.user_cfg_path(), &pm.cur_prf, &group);
+        (pm.cur_prf.clone(), group, snap)
+    };
+    if !snap.is_file() {
+        return Err("当前存档在此头像包目录下还没有存档快照，没有可还原的历史。请先执行一次替换。".into());
+    }
+    // 备份链（升序，末位＝最近一次写档之前）
+    let list = snapshot_backups(&snap);
+    if list.is_empty() {
+        return Err("还没有可还原的快照备份：本档在这个头像包目录下还没写入过。".into());
+    }
+    let key = RestoreKey { prf, group: img_dir.clone(), uid: uid.clone() };
+    let cursor = state.restore_cursor.lock().unwrap().get(&key).cloned();
+    let (backup, push) = match next_restore_target(&list, cursor.as_ref()) {
+        RestoreStep::Start(p) => (p, true), // 回退起点：压栈保存「点还原之前」的状态
+        RestoreStep::Older(p) => (p, false), // 继续往回退：不再压栈
+        RestoreStep::Exhausted => {
+            state.logger.info("viewer", format!("还原替换 {uid} 跳过：已经退到最早的一份快照备份"));
+            return Ok(None);
+        }
+    };
+    // 备份里那一行才是「那一轮写档之前」的内容。UID 可能带 newgen 前缀，按变体兜底找。
+    let entries = xml_parser::parse_xml(&backup).map_err(|e| format!("读取快照备份失败：{e}"))?;
+    let Some((line_uid, entry)) = xml_parser::with_newgen_prefix_variants(&uid)
+        .iter()
+        .find_map(|k| entries.get(k).map(|e| (k.clone(), e.clone())))
+    else {
+        return Err(format!(
+            "这份快照备份里没有 UID {uid} 的映射行，无法还原（该行可能是在更晚的写档里才建立的）"
+        ));
+    };
+    // 【图还在不在】快照记的图可能已被删除/改名（用户整理过头像包），写回一条指向空文件的映射
+    // 在 FM 里就是「有映射但没脸」，比拒绝还原更糟。
+    if xml_parser::resolve_image_file(Path::new(&img_dir), &entry.ethnicity, &entry.image).is_none() {
+        return Err(format!(
+            "这份快照备份里的图「{}」已不在头像包内，无法还原",
+            xml_parser::record_from(&entry.ethnicity, &entry.image)
+        ));
+    }
+    if !apply_single_entry(&state, &img_dir, &line_uid, &entry.ethnicity, &entry.image, save_backup, false, push)? {
+        return Err(format!("config.xml 中未找到 UID {uid} 的映射行，未做修改"));
+    }
+    // 压栈后栈顶会变（新备份 = 点还原之前的状态），游标记「现在的」栈顶，下次才不会被误判成「历史变了」
+    let newest_now = newest_snapshot_backup(&snap).unwrap_or_else(|| backup.clone());
+    state.restore_cursor.lock().unwrap().insert(key, RestoreCursor { target: backup, newest: newest_now });
+    let record = xml_parser::record_from(&entry.ethnicity, &entry.image);
+    state.logger.info(
+        "viewer",
+        format!(
+            "还原替换 {uid} → {record}{}",
+            if push { "（回退起点：已把还原前的状态压入备份栈）" } else { "（沿备份链再退一步）" }
+        ),
+    );
+    Ok(Some(record))
+}
+
+/// 「还原替换」回退链的游标键：同一球员在不同档/不同头像包下是各自独立的链。
+#[derive(PartialEq, Eq, Hash, Clone)]
+pub(crate) struct RestoreKey {
+    prf: String,
+    group: String,
+    uid: String,
+}
+
+/// 回退链进度：`target` = 上次退到的那份备份，`newest` = 当时备份链的栈顶。
+/// 栈顶一变（有新的写档/轮转）说明不再是同一条链，游标随之作废、重新从栈顶开始。
+#[derive(Clone)]
+pub(crate) struct RestoreCursor {
+    target: PathBuf,
+    newest: PathBuf,
+}
+
+/// 回退链的一步（纯函数，便于把「一次退一格」写成回归测试）。
+enum RestoreStep {
+    /// 从栈顶开始：取这份备份写回，并压栈（保存「点还原之前」的状态）
+    Start(PathBuf),
+    /// 继续往回退：取这份更早的备份写回，不压栈
+    Older(PathBuf),
+    /// 已退到最早的备份
+    Exhausted,
+}
+
+fn next_restore_target(list: &[PathBuf], cursor: Option<&RestoreCursor>) -> RestoreStep {
+    let Some(top) = list.last() else { return RestoreStep::Exhausted };
+    let Some(cursor) = cursor else { return RestoreStep::Start(top.clone()) };
+    // 栈顶变了 = 期间有过新的写档（换脸/重掷/批量），旧游标那段历史不再是「最近一次写档之前」
+    if *top != cursor.newest {
+        return RestoreStep::Start(top.clone());
+    }
+    match list.iter().position(|p| *p == cursor.target) {
+        // 已退到链尾。游标那份被轮转删掉时也按「没有更早的」处理：轮转只在写档时发生，那会先命中上面的栈顶判断
+        Some(0) | None => RestoreStep::Exhausted,
+        Some(i) => RestoreStep::Older(list[i - 1].clone()),
+    }
+}
+
+/// 本快照的备份链（`<stem>_backup_<时间戳>.xml`，文件名含时间戳，字典序即时间序，末位最新）。
+fn snapshot_backups(snap: &Path) -> Vec<PathBuf> {
+    let (Some(dir), Some(stem)) = (snap.parent(), snap.file_stem()) else { return Vec::new() };
+    let prefix = format!("{}_backup_", stem.to_string_lossy());
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut list: Vec<PathBuf> = rd
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            let n = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            n.starts_with(&prefix) && n.ends_with(".xml")
+        })
+        .collect();
+    list.sort();
+    list
+}
+
+/// 最新的快照备份（备份链末位）。取不到父目录/没有备份时返回 None，由调用方决定报什么错。
+fn newest_snapshot_backup(snap: &Path) -> Option<PathBuf> {
+    snapshot_backups(snap).pop()
+}
+
 /// 单人微调后把 live config.xml 同步到 `snap`（本档该组快照），并就地更新快照预览缓存那一条。
 /// `snap` 必须来自 paths::group_xml_path（与快照预览、收尾同步同一口径）。
-fn sync_live_to_snapshot(state: &State<'_, AppState>, snap: &Path, img_dir: &str, uid: &str, pack: &str, image: &str) {
+/// `rotate` = 覆盖前是否轮转一份备份：普通写档要，还原不要（见 restore_single_face 的连点说明）。
+fn sync_live_to_snapshot(
+    state: &State<'_, AppState>,
+    snap: &Path,
+    img_dir: &str,
+    uid: &str,
+    pack: &str,
+    image: &str,
+    rotate: bool,
+) {
     // 【原子写档景】快照是 Preserve/Overwrite 的判据源，截断写坏了它＝下次替换按半截映射判断；
     // 覆盖前同样先轮转备份旧的那一份（见 xml_parser::overwrite_snapshot）。
-    match xml_parser::overwrite_snapshot(&Path::new(img_dir).join("config.xml"), snap) {
+    let src = Path::new(img_dir).join("config.xml");
+    let written = if rotate {
+        xml_parser::overwrite_snapshot(&src, snap)
+    } else {
+        xml_parser::overwrite_snapshot_no_backup(&src, snap)
+    };
+    match written {
         Ok(_) => {
             // 预览缓存按路径命中：路径一致时就地改这一条（条目顺序不变，其余字段原样）。
             // 路径不符/缓存为空则不动——查询侧发现路径不匹配会按请求路径重读兜底，不会展示错数据。
@@ -1506,7 +1697,7 @@ pub fn reset_single_face(
             }
         }
         drop(cache);
-        sync_live_to_snapshot(&state, &snap, &img_dir, &entry.uid, &entry.ethnicity, &entry.image);
+        sync_live_to_snapshot(&state, &snap, &img_dir, &entry.uid, &entry.ethnicity, &entry.image, true);
         state.logger.info(
             "viewer",
             format!("单人重掷 {} → {}", entry.uid, xml_parser::record_from(&entry.ethnicity, &entry.image)),
@@ -2671,7 +2862,8 @@ fn successful_batch_images(
 /// 改写、备份与快照同步。
 /// 【为什么不是逐张走 save_and_replace】单张链每张都要「快照恢复 → 整读 → 备份 → 整写 → 快照回写」
 /// （见 replace_single_face_impl），且 save_and_replace 是同步命令跑在主线程；批量 100 张 × 10 MB
-/// 量级 config.xml 即数 GB I/O 加主线程长卡顿，备份轮转只留 5 份还会把批次前状态挤掉——整批不可回滚。
+/// 量级 config.xml 即数 GB I/O 加主线程长卡顿，备份轮转只留 `BACKUP_KEEP` 份还会把批次前状态挤掉
+/// ——整批不可回滚。
 /// pool_of：uid → 所属池（生产 = resolve_pool；测试传替身）。
 fn auto_replace_batch_inner(
     queue: &Mutex<gen_queue::QueueState>,
@@ -4229,5 +4421,98 @@ mod tests {
         gen.fetch_add(1, Ordering::SeqCst);
         let creload = query_players_chunk_of(&cache, &gen, 0, 2);
         assert_eq!((creload.total, creload.generation), (5, 8));
+    }
+
+    /// 还原替换的数据源解析：只认本快照的备份、按时间戳取最新、忽略同名不同档的其他文件。
+    #[test]
+    fn newest_snapshot_backup_picks_lately_rotated_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let snap = dir.path().join("graphics_a_snapshot-1a2b3c4d.xml");
+        std::fs::write(&snap, "现况").unwrap();
+        // 三个备份：时间戳字典序最大者才是「上一次写档之前」的那份
+        for ts in ["20251231-235959", "20260101-000000", "20261206-214433"] {
+            std::fs::write(
+                dir.path().join(format!("graphics_a_snapshot-1a2b3c4d_backup_{ts}.xml")),
+                ts,
+            )
+            .unwrap();
+        }
+        // 干扰项：别的存档/别的包的备份、以及非 xml 同名文件，都不得被选中
+        std::fs::write(dir.path().join("graphics_b_snapshot-99999999_backup_20270101-000000.xml"), "别组").unwrap();
+        std::fs::write(dir.path().join("graphics_a_snapshot-1a2b3c4d_backup_20280101-000000.txt"), "别类").unwrap();
+
+        let picked = newest_snapshot_backup(&snap).expect("应找到备份");
+        assert_eq!(picked.file_name().unwrap().to_string_lossy(), "graphics_a_snapshot-1a2b3c4d_backup_20261206-214433.xml");
+        assert_eq!(std::fs::read_to_string(&picked).unwrap(), "20261206-214433");
+
+        // 没有任何备份时返回 None：调用方据此报「还没有可还原的历史」，而不是当成空映射写回
+        let bare = tempfile::tempdir().unwrap();
+        let snap2 = bare.path().join("graphics_a_snapshot-1a2b3c4d.xml");
+        std::fs::write(&snap2, "现况").unwrap();
+        assert!(newest_snapshot_backup(&snap2).is_none());
+    }
+
+    /// 还原的取行口径：优先精确 UID，其次带 newgen 前缀的变体（同一球员两种形态）。
+    #[test]
+    fn restore_line_lookup_falls_back_to_prefixed_uid() {
+        let dir = tempfile::tempdir().unwrap();
+        let backup = dir.path().join("graphics_a_snapshot-1a2b3c4d_backup_20261206-214433.xml");
+        std::fs::write(
+            &backup,
+            r#"<record from="SpanMed/old" to="graphics/pictures/person/2000472008/portrait"/>"#,
+        )
+        .unwrap();
+        let entries = xml_parser::parse_xml(&backup).unwrap();
+        // 前端给的是裸 UID（无 r- 前缀）：变体兜底必须命中，否则还原会误报「上一次快照里没有该行」
+        let hit = xml_parser::with_newgen_prefix_variants("2000472008")
+            .iter()
+            .find_map(|k| entries.get(k).map(|e| (k.clone(), e.clone())))
+            .expect("变体兜底应命中");
+        assert_eq!(hit.1.ethnicity, "SpanMed");
+        assert_eq!(hit.1.image, "old");
+    }
+
+    /// 回归：还原是「沿备份链一次退一格」，而不是在两个状态之间来回切。
+    /// 链（文件名升序 = 时间升序）：A3 → A2 → A（末位最新）；现况 B 由 A 换脸而来。
+    #[test]
+    fn restore_walks_back_one_backup_per_click() {
+        let p = |ts: &str| PathBuf::from(format!("graphics_a_snapshot-1a2b3c4d_backup_{ts}.xml"));
+        let (a3, a2, a) = (p("20240101-000000"), p("20250101-000000"), p("20260101-000000"));
+        let mut list = vec![a3.clone(), a2.clone(), a.clone()];
+
+        // 第 1 次点击（无游标）：取链尾 A，并压栈保存「点还原之前」的状态
+        match next_restore_target(&list, None) {
+            RestoreStep::Start(p) => assert_eq!(p, a),
+            _ => panic!("第 1 次应从链顶开始"),
+        }
+        // 压栈 = 轮转出还原前的 B：链变成 A3, A2, A, B；游标记 (目标 A, 栈顶 B)
+        let b = p("20261206-223000");
+        list.push(b.clone());
+        let mut cursor = RestoreCursor { target: a.clone(), newest: b.clone() };
+
+        // 第 2 次：取「A 的更早一份」= A2，不压栈 → 栈顶仍是 B
+        match next_restore_target(&list, Some(&cursor)) {
+            RestoreStep::Older(p) => assert_eq!(p, a2),
+            _ => panic!("第 2 次应退到 A2"),
+        }
+        cursor.target = a2;
+        assert_eq!(cursor.newest, b, "不压栈，栈顶不该变");
+
+        // 第 3 次：取「A2 的更早一份」= A3
+        match next_restore_target(&list, Some(&cursor)) {
+            RestoreStep::Older(p) => assert_eq!(p, a3),
+            _ => panic!("第 3 次应退到 A3"),
+        }
+        cursor.target = a3;
+
+        // 第 4 次：A3 已是最早的一份 → 无可再退（不会绕回 B，更不会在 A/B 之间循环）
+        assert!(matches!(next_restore_target(&list, Some(&cursor)), RestoreStep::Exhausted));
+
+        // 期间若有新的写档（栈顶变成更晚的一份），旧回退链作废，重新从新栈顶开始
+        list.push(p("20261206-230000"));
+        assert!(
+            matches!(next_restore_target(&list, Some(&cursor)), RestoreStep::Start(_)),
+            "栈顶变了应重新开始，而不是接着旧游标往回退"
+        );
     }
 }

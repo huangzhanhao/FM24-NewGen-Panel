@@ -417,6 +417,7 @@ pub fn run() {
                 image: Arc::new(Mutex::new(image_cfg)),
                 image_keys: Arc::new(Mutex::new(image_keys)),
                 queue: Arc::new(Mutex::new(image_ai::gen_queue::QueueState::default())), // 批量生成队列（条目 + cancel 标志）
+                restore_cursor: Arc::new(Mutex::new(std::collections::HashMap::new())), // 「还原替换」回退链游标（会话级）
                 data_dir, // 应用数据目录（标准规则在其下 rules/）
             });
 
@@ -462,7 +463,8 @@ pub fn run() {
             commands::query_snapshot_images, // 按前端当前页批量解析快照头像实际路径
             commands::preview_player,  // 预览单个球员的映射与头像
             commands::query_avatars,   // 名单预览头像列：按 UID 批量查快照/映射缓存里的头像路径
-            commands::replace_single_face, // 单人换脸
+            commands::replace_single_face, // 单人换脸（「选择替换的头像」选完图即写入）
+            commands::restore_single_face, // 单人还原：把该行恢复成上一次写档前的快照内容（「还原替换」）
             commands::reset_single_face, // 单人重掷：按标准规则给该球员重新抽图（「重掷替换」按钮）
             commands::read_image,      // 读取图片字节（前端转 blob 显示）
             commands::resolve_avatar,  // 解析名单「头像」列原文为包内图片路径

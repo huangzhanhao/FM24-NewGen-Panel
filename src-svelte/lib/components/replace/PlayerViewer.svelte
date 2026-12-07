@@ -129,23 +129,27 @@
     await loadPreview(appStore.viewer.matches[i]);
   }
 
-  /** 浏览选择一张图片（png/jpg/jpeg）填到替换路径输入框：默认落在当前头像包目录，
-   *  从源头减少选到包外图片（后端 replace_single_face 拒包外路径） */
-  async function browseImage() {
+  /** 「选择替换的头像」= 选图 + 立即替换（原「指定替换」已并入此按钮，不再有「选了图还没写」的中间态）。
+   *  对话框默认落在当前头像包目录，从源头减少选到包外图片（后端 replace_single_face 拒包外路径）。
+   *  取消 → 不改任何状态；选到文件 → 先落到 imgPathInput（悬停回显「上一次写入的图」）再写档。 */
+  async function browseAndReplace() {
+    const target = appStore.viewer.previewedUid;
+    if (!target) return; // 按钮已禁用，这里兜底
     const file = await open({
       filters: [{ name: t.viewer.imageFilterName, extensions: ["png", "jpg", "jpeg"] }],
       title: t.viewer.imageDialogTitle,
       defaultPath: snap?.currentGroup ?? undefined,
     });
-    if (typeof file === "string") appStore.viewer.imgPathInput = file;
+    if (typeof file !== "string") return;
+    appStore.viewer.imgPathInput = file;
+    await replaceIt(target, file);
   }
 
-  /** 执行单人替换：写入目标在点击瞬间冻结（uid + 档 + 组），之后不再读实时预览态。
+  /** 执行单人替换：写入目标在选图那一刻冻结（uid + 档 + 组），之后不再读实时预览态。
    *  【为什么必须冻结】后端要读整档 XML，是秒级的；期间用户点「下一个」就会让
-   *  「写的是谁 / 提示里说谁 / 刷新谁」三处指向不同的人。冻结后三处都只认 target。 */
-  async function replaceIt() {
-    const target = appStore.viewer.previewedUid;
-    const image = appStore.viewer.imgPathInput.trim();
+   *  「写的是谁 / 提示里说谁 / 刷新谁」三处指向不同的人。冻结后三处都只认 target。
+   *  图片路径由调用方显式传入（不再读 imgPathInput），避免状态与实际写的图不一致。 */
+  async function replaceIt(target: string, image: string) {
     if (!target || !image) {
       await message(t.viewer.missingInput, { title: t.dialog.error });
       return;
@@ -164,10 +168,37 @@
       await message(hit ? t.viewer.replacedOk(target) : t.viewer.mappingNotFound(target), {
         title: hit ? t.dialog.info : t.dialog.warning,
       });
-      appStore.viewer.imgPathInput = "";
+      // imgPathInput 不清空：它现在表示「上一次写入的图」，写成功后悬停按钮仍可回看
       // 只刷新仍停在这一张的卡片：用户若已翻到别人，不把他拽回来
       if (appStore.viewer.previewedUid === target) await loadPreview(target);
     } catch (e) {
+      await showError(e);
+    } finally {
+      writing = false;
+    }
+  }
+
+  /** 还原替换：沿「本档本组快照备份链」往回退——点一次退一步。
+   *  第 1 次取最新的备份（并把「点还原之前」的状态压进备份栈），之后每点一次取更早的一份，
+   *  退到最早一份时后端返回 null（未写盘），这里提示已无可还原。
+   *  「上次退到哪」由后端会话游标记着，不靠「取最新备份」推断（那正是 A/B 循环 bug 的成因）。 */
+  async function restoreIt() {
+    const target = appStore.viewer.previewedUid;
+    if (!target || writing) return;
+    const profile = snap?.currentProfile ?? "";
+    const group = snap?.currentGroup ?? "";
+    writing = true;
+    try {
+      const record = await api.restoreSingleFace(target, appStore.saveBackup, profile, group);
+      if (record === null) {
+        await message(t.viewer.restoreNoMore(target), { title: t.dialog.info });
+      } else {
+        await refreshAfterMappingWrite();
+        await message(t.viewer.restoredOk(target, record), { title: t.dialog.info });
+        if (appStore.viewer.previewedUid === target) await loadPreview(target);
+      }
+    } catch (e) {
+      // 无可还原历史 / 备份里的图已不在包内：都是后端给出明确文案的业务失败，直接弹原文
       await showError(e);
     } finally {
       writing = false;
@@ -199,11 +230,11 @@
   // 球员记录简写（未预览时为 null，模板用 ?? '—' 兜底）
   const rec = $derived(appStore.viewer.preview?.record ?? null);
 
-  // ---- 「送生图」：把预览球员设为生图数据源 -------------------------------------------------------------------------
+  // ---- 「AI作图」：把预览球员设为生图数据源 -------------------------------------------------------------------------
   // 当前预览的球员是否已是生图数据源（按钮文字/描边随之变化作为反馈）
   const isSource = $derived(!!appStore.viewer.previewedUid && imageaiStore.sourcePlayer?.uid === appStore.viewer.previewedUid);
   /** 把当前预览的球员设为生图数据源，并切到「AI 生成头像」工作台
-   *  与名单预览行尾「送生图」同一机制（见 PlayersTable.sendToGenerate）：
+   *  与名单预览行尾「去抽图」同一机制（见 PlayersTable.sendToGenerate）：
    *  只切工作台、不碰预览区 Tab（共享的 appStore.rtfPreview 保留）；表内页码/搜索随卸载回初始 */
   function useForGenerate() {
     if (!appStore.viewer.previewedUid) return;
@@ -361,18 +392,21 @@
       </div>
     </div>
 
-    <!-- 动作行：四枚按钮同一行（选头像 / 指定替换 / 重掷替换 / 送生图） -->
+    <!-- 动作行：四枚按钮同一行（选择替换的头像 / 还原替换 / 重掷替换 / AI作图）。
+         选图与写档已合并：第一枚选完图立即落盘，因此它是本行唯一的主操作（btn primary） -->
     <div class="replace-actions">
-      <!-- 选图不再用路径输入框：选中后悬停按钮以提示回显路径；写入目标仍是当前预览球员 -->
-      <button class="btn" onclick={browseImage} disabled={!snap?.currentGroup || locked}
+      <!-- 选图即替换：选完后直接写档，没有二次确认；写完悬停可回看「上一次写入的图」。
+           写档三前提都在：当前组存在、已预览球员、不在写盘/浏览态 -->
+      <button class="btn primary" onclick={browseAndReplace}
+        disabled={!snap?.currentGroup || !appStore.viewer.previewedUid || writeBlocked}
         use:tip={appStore.viewer.imgPathInput || undefined}>{t.viewer.browseBtn}</button
       >
-      <!-- 替换目标 = 当前预览的球员（previewedUid），未选图或未选中球员时禁用 -->
-      <button class="btn primary" onclick={replaceIt} disabled={!appStore.viewer.previewedUid || !appStore.viewer.imgPathInput.trim() || writeBlocked}
-        >{t.viewer.replaceBtn}</button
+      <!-- 还原替换：沿本档本组快照备份链往回退一步（后端按会话游标取更早的一份备份） -->
+      <button class="btn" onclick={restoreIt} disabled={!appStore.viewer.previewedUid || writeBlocked}
+        use:tip={t.viewer.restoreTip}>{t.viewer.restoreBtn}</button
       >
       <button class="btn" onclick={resetReplace} disabled={!appStore.viewer.previewedUid || writeBlocked}>{t.viewer.resetBtn}</button>
-      <!-- 送生图：把当前预览的球员设为生图数据源并切到 AI 生图工作台（与名单行尾入口同名同语义）；
+      <!-- AI作图：把当前预览的球员设为生图数据源并切到 AI 生图工作台（与名单行尾入口同机制）；
            已是该数据源时按钮文字/描边变化作为反馈；悬停提示用全称说明 -->
       <button
         class="btn gen-src-btn"

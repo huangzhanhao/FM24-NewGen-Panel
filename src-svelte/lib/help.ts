@@ -152,7 +152,7 @@ const zhCN: HelpContent = {
     {
       id: 'single',
       title: '单人微调',
-      summary: '搜索球员、指定替换、重掷替换与送生图。',
+      summary: '搜索球员、选图即替换、还原替换、重掷替换与 AI 作图。',
       blocks: [
         { kind: 'p', text: '单人替换卡常驻替换台左栏，与批量替换同为写操作。' },
         {
@@ -160,9 +160,11 @@ const zhCN: HelpContent = {
           items: [
             '输入 UID 或关键词后回车搜索；命中多个时用「上一个 / 下一个」切换。',
             '卡片显示当前映射、球员信息与头像预览；字段较多时自动换行。',
-            '点「浏览」选一张新图，路径需形如 ...\\<种族目录>\\<图片名>.png，再点「指定替换」，只改写这一条映射。',
+            '点「选择替换的头像」挑一张图，选完立即写入，只改写这一条映射；选错了用「还原替换」退回上一次写档前的头像。',
+            '「还原替换」需要该档该头像包有过写入记录（后端取最新一份快照备份）；图已被移走时会明确报错，不会写回空映射。',
+            '「还原替换」是沿快照备份链往回退：每点一次退一步（第 1 次取最新备份，同时把当前状态存进备份栈；之后每点一次取更早的一份，不再压栈），退到最早一份时提示没有更早的可还原。',
             '「重掷替换」按标准规则给该球员重新抽图并写回。',
-            '「送生图」把当前球员设为 AI 生成头像的数据源，并切到 AI 工作台。',
+            '「AI作图」把当前球员设为 AI 生成头像的数据源，并切到 AI 工作台。',
           ],
         },
         { kind: 'note', text: '单人替换与批量替换共用「写入前备份」开关。' },
@@ -178,7 +180,7 @@ const zhCN: HelpContent = {
         { kind: 'p', text: '数据源（球员档案卡）有三处入口：' },
         {
           kind: 'list',
-          items: ['名单预览行尾「送生图」', '单人替换卡「送生图」', '档案卡内输入 UID 查询'],
+          items: ['名单预览行尾「去抽图」', '单人替换卡「AI作图」', '档案卡内输入 UID 查询'],
         },
         { kind: 'p', text: '提示词模板：正文使用 {{变量|默认值}} 占位符，变量由球员档案自动填充。「管理模板」可新建 / 编辑 / 删除模板（内置 default 模板不可删除），可用变量胶囊点击插入光标处。负向提示词可选，模型不支持时仅记录不发送。' },
         { kind: 'p', text: '参数区按当前模型能力显隐：尺寸 / 比例、张数、质量、Seed、采样步数、引导系数、智能改写、思考模式、水印、调用方式、输出格式。尺寸不合规或提示词超出模型上限时「生成图片」会禁用并给出原因。' },
@@ -223,7 +225,7 @@ const zhCN: HelpContent = {
           items: ['按级别筛选，或勾选「仅该级别」', '「打开日志文件」用系统默认程序打开 newgen-panel.log', '「清空显示」只清当前显示，不回填'],
         },
         { kind: 'p', text: '日志文件按 10 MB × 3 份滚动，备份命名为 newgen-panel_日期_时间.log。' },
-        { kind: 'p', text: '写入 config.xml 前，如果「写入前备份」开启，会生成 config_backup_YYYYMMDD-HHMMSS.xml，每个头像包目录最多保留最近 5 份；覆盖档景快照前也会生成 <快照词干>_backup_...xml，每份快照最多保留最近 5 份。早期版本的 config备份_ 文件不会被计入或自动清理。' },
+        { kind: 'p', text: '写入 config.xml 前，如果「写入前备份」开启，会生成 config_backup_YYYYMMDD-HHMMSS.xml，每个头像包目录最多保留最近 10 份；覆盖档景快照前也会生成 <快照词干>_backup_...xml，每份快照最多保留最近 10 份。早期版本的 config备份_ 文件不会被计入或自动清理。' },
         { kind: 'p', text: '正式安装后，运行数据都在应用数据目录（路径随平台不同，日志抽屉「打开数据目录」可直达）；以下为目录结构示意（分隔符以 Windows 为例）：' },
         {
           kind: 'code',
@@ -327,7 +329,7 @@ const zhCN: HelpContent = {
       id: 'faq-backup',
       title: '备份在哪里？保留几份？可以关闭吗？',
       blocks: [
-        { kind: 'p', text: 'config.xml 备份名为 config_backup_YYYYMMDD-HHMMSS.xml，放在对应头像包目录，每个目录最多保留最近 5 份；档景快照备份为 <快照词干>_backup_...xml，每份最多 5 份。替换台「选项设置」里的「写入前备份」可关闭，默认开启，与单人替换共用。早期 config备份_ 历史文件不会自动清理。' },
+        { kind: 'p', text: 'config.xml 备份名为 config_backup_YYYYMMDD-HHMMSS.xml，放在对应头像包目录，每个目录最多保留最近 10 份；档景快照备份为 <快照词干>_backup_...xml，每份最多 10 份。替换台「选项设置」里的「写入前备份」可关闭，默认开启，与单人替换共用。早期 config备份_ 历史文件不会自动清理。' },
       ],
     },
     {
@@ -397,7 +399,7 @@ const zhCN: HelpContent = {
       id: 'faq-ai-images',
       title: 'AI 生成的图存哪里？会丢吗？「保存并替换」失败？',
       blocks: [
-        { kind: 'p', text: '生成图只存于 data\\.imgtmp\\，每次启动清理；不手动「另存」或「保存并替换」就会丢失。gallery.json 跨会话保留记录，但图片被清理后只显示占位。保存并替换会写入 <头像包>\\_generated\\<池>\\；若提示「没能写入映射」，说明图片已落盘，但当前档 config.xml 缺失或结构异常，需要检查头像包后重试（也可改用「指定替换」手动补）。' },
+        { kind: 'p', text: '生成图只存于 data\\.imgtmp\\，每次启动清理；不手动「另存」或「保存并替换」就会丢失。gallery.json 跨会话保留记录，但图片被清理后只显示占位。保存并替换会写入 <头像包>\\_generated\\<池>\\；若提示「没能写入映射」，说明图片已落盘，但当前档 config.xml 缺失或结构异常，需要检查头像包后重试（也可改用「选择替换的头像」手动补）。' },
       ],
     },
     {
@@ -571,7 +573,7 @@ const zhTW: HelpContent = {
     {
       id: 'single',
       title: '單人微調',
-      summary: '搜尋球員、指定替換、重擲替換與送生圖。',
+      summary: '搜尋球員、選圖即替換、還原替換、重擲替換與 AI 作圖。',
       blocks: [
         { kind: 'p', text: '單人替換卡常駐替換台左欄，與批次替換同為寫入操作。' },
         {
@@ -579,9 +581,11 @@ const zhTW: HelpContent = {
           items: [
             '輸入 UID 或關鍵字後按 Enter 搜尋；命中多個時用「上一個 / 下一個」切換。',
             '卡片顯示目前對應、球員資訊與頭像預覽；欄位較多時自動換行。',
-            '點「瀏覽」選一張新圖，路徑需形如 ...\\<種族目錄>\\<圖片名>.png，再點「指定替換」，只改寫這一筆對應。',
+            '點「選擇替換的頭像」挑一張圖，選完立即寫入，只改寫這一筆對應；選錯了用「還原替換」退回上一次寫檔前的頭像。',
+            '「還原替換」需要該檔該頭像包有過寫入記錄（後端取最新一份快照備份）；圖已被移走時會明確報錯，不會寫回空對應。',
+            '「還原替換」是沿快照備份鏈往回退：每點一次退一步（第 1 次取最新備份，同時把當前狀態存進備份棧；之後每點一次取更早的一份，不再壓棧），退到最早一份時提示沒有更早的可還原。',
             '「重擲替換」按標準規則給該球員重新抽圖並寫回。',
-            '「送生圖」把目前球員設為 AI 生成頭像的資料來源，並切到 AI 工作台。',
+            '「AI作圖」把目前球員設為 AI 生成頭像的資料來源，並切到 AI 工作台。',
           ],
         },
         { kind: 'note', text: '單人替換與批次替換共用「寫入前備份」開關。' },
@@ -597,7 +601,7 @@ const zhTW: HelpContent = {
         { kind: 'p', text: '資料來源（球員檔案卡）有三處入口：' },
         {
           kind: 'list',
-          items: ['名單預覽列尾「送生圖」', '單人替換卡「送生圖」', '檔案卡內輸入 UID 查詢'],
+          items: ['名單預覽列尾「去抽圖」', '單人替換卡「AI作圖」', '檔案卡內輸入 UID 查詢'],
         },
         { kind: 'p', text: '提示詞模板：正文使用 {{變數|預設值}} 佔位符，變數由球員檔案自動填充。「管理模板」可新建 / 編輯 / 刪除模板（內建 default 模板不可刪除），可用變數膠囊點擊插入游標處。負向提示詞可選，模型不支援時僅記錄不傳送。' },
         { kind: 'p', text: '參數區按目前模型能力顯示或隱藏：尺寸 / 比例、張數、品質、Seed、取樣步數、引導係數、智慧改寫、思考模式、浮水印、呼叫方式、輸出格式。尺寸不合規或提示詞超出模型上限時「生成圖片」會停用並給出原因。' },
@@ -642,7 +646,7 @@ const zhTW: HelpContent = {
           items: ['按層級篩選，或勾選「僅該層級」', '「開啟日誌檔案」用系統預設程式開啟 newgen-panel.log', '「清空顯示」只清目前顯示，不回填'],
         },
         { kind: 'p', text: '日誌檔案按 10 MB × 3 份輪替，備份命名為 newgen-panel_日期_時間.log。' },
-        { kind: 'p', text: '寫入 config.xml 前，如果「寫入前備份」開啟，會生成 config_backup_YYYYMMDD-HHMMSS.xml，每個頭像包目錄最多保留最近 5 份；覆寫檔景快照前也會生成 <快照主檔名>_backup_...xml，每份快照最多保留最近 5 份。早期版本的 config備份_ 檔案不會被計入或自動清理。' },
+        { kind: 'p', text: '寫入 config.xml 前，如果「寫入前備份」開啟，會生成 config_backup_YYYYMMDD-HHMMSS.xml，每個頭像包目錄最多保留最近 10 份；覆寫檔景快照前也會生成 <快照主檔名>_backup_...xml，每份快照最多保留最近 10 份。早期版本的 config備份_ 檔案不會被計入或自動清理。' },
         { kind: 'p', text: '正式安裝後，執行資料都在應用資料目錄（路徑隨平台不同，日誌抽屜「開啟資料目錄」可直達）；以下為目錄結構示意（分隔符以 Windows 為例）：' },
         {
           kind: 'code',
@@ -746,7 +750,7 @@ const zhTW: HelpContent = {
       id: 'faq-backup',
       title: '備份在哪裡？保留幾份？可以關閉嗎？',
       blocks: [
-        { kind: 'p', text: 'config.xml 備份名為 config_backup_YYYYMMDD-HHMMSS.xml，放在對應頭像包目錄，每個目錄最多保留最近 5 份；檔景快照備份為 <快照主檔名>_backup_...xml，每份最多 5 份。替換台「選項設定」裡的「寫入前備份」可關閉，預設開啟，與單人替換共用。早期 config備份_ 歷史檔案不會自動清理。' },
+        { kind: 'p', text: 'config.xml 備份名為 config_backup_YYYYMMDD-HHMMSS.xml，放在對應頭像包目錄，每個目錄最多保留最近 10 份；檔景快照備份為 <快照主檔名>_backup_...xml，每份最多 10 份。替換台「選項設定」裡的「寫入前備份」可關閉，預設開啟，與單人替換共用。早期 config備份_ 歷史檔案不會自動清理。' },
       ],
     },
     {
@@ -816,7 +820,7 @@ const zhTW: HelpContent = {
       id: 'faq-ai-images',
       title: 'AI 生成的圖存哪裡？會遺失嗎？「儲存並替換」失敗？',
       blocks: [
-        { kind: 'p', text: '生成圖只存於 data\\.imgtmp\\，每次啟動清理；不手動「另存」或「儲存並替換」就會遺失。gallery.json 跨工作階段保留記錄，但圖片被清理後只顯示佔位。儲存並替換會寫入 <頭像包>\\_generated\\<池>\\；若提示「沒能寫入對應」，表示圖片已落盤，但目前檔 config.xml 缺少或結構異常，需要檢查頭像包後重試（也可改用「指定替換」手動補）。' },
+        { kind: 'p', text: '生成圖只存於 data\\.imgtmp\\，每次啟動清理；不手動「另存」或「儲存並替換」就會遺失。gallery.json 跨工作階段保留記錄，但圖片被清理後只顯示佔位。儲存並替換會寫入 <頭像包>\\_generated\\<池>\\；若提示「沒能寫入對應」，表示圖片已落盤，但目前檔 config.xml 缺少或結構異常，需要檢查頭像包後重試（也可改用「選擇替換的頭像」手動補）。' },
       ],
     },
     {
@@ -990,7 +994,7 @@ const en: HelpContent = {
     {
       id: 'single',
       title: 'Single-player tweaks',
-      summary: 'Search, assign a face, re-roll, and send to AI generation.',
+      summary: 'Search, pick a face and write it, undo the last replace, re-roll, and send a player to AI image generation.',
       blocks: [
         { kind: 'p', text: 'The single replace card lives in the replace workbench and is also a write operation.' },
         {
@@ -998,9 +1002,10 @@ const en: HelpContent = {
           items: [
             'Type a UID or keyword and press Enter. Use Previous and Next when several players match.',
             'The card shows the current mapping, player details, and a face preview, wrapping automatically when fields are long.',
-            'Browse selects a new image. The path must look like ...\\<race folder>\\<image>.png. Assign Replace then rewrites only that mapping.',
+            '“Choose avatar” picks an image and writes it right away; only that mapping changes. “Undo replace” puts the row back to its pre-write state (it reads the newest snapshot backup of this save and pack).',
+            '“Undo replace” walks back along the snapshot backups, one step per click: the first click takes the newest backup and stores the current state as a new backup; later clicks take older backups without adding new ones, and it stops at the oldest.',
             'Re-roll draws a new face for this player using the standard rules and writes it back.',
-            'Send to AI makes this player the AI generation source and switches to the AI workbench.',
+            '“AI image” makes this player the AI generation source and switches to the AI workbench.',
           ],
         },
         { kind: 'note', text: 'Single and batch replace share the Back up before writing switch.' },
@@ -1016,7 +1021,7 @@ const en: HelpContent = {
         { kind: 'p', text: 'The player card can be filled from three places:' },
         {
           kind: 'list',
-          items: ['Send to AI at the end of a roster row', 'Send to AI on the single replace card', 'Type a UID in the player card'],
+          items: ['“Generate” at the end of a roster row', '“AI image” on the single replace card', 'Type a UID in the player card'],
         },
         { kind: 'p', text: 'Prompt templates use {{variable|default}} placeholders filled from the player data. Manage Templates creates, edits, and deletes templates (the built-in default cannot be deleted). Click a variable chip to insert it at the caret. Negative prompts are optional and are only logged, not sent, when the model does not support them.' },
         { kind: 'p', text: 'Parameters show or hide based on model capabilities: size / ratio, count, quality, seed, steps, guidance, prompt rewriting, thinking mode, watermark, call mode, and output format. Generate is disabled with an explanation when the size is invalid or the prompt exceeds the model limit.' },
@@ -1061,7 +1066,7 @@ const en: HelpContent = {
           items: ['Filter by level or show that level only', 'Open newgen-panel.log with the system default app', 'Clear the display without backfilling'],
         },
         { kind: 'p', text: 'Logs roll at 10 MB × 3 files, with backups named newgen-panel_date_time.log.' },
-        { kind: 'p', text: 'Before writing config.xml, with Back up before writing enabled, the app creates config_backup_YYYYMMDD-HHMMSS.xml and keeps the latest 5 per pack folder. Snapshot overwrites also create <stem>_backup_...xml and keep the latest 5 per snapshot. Legacy config备份_ files are neither counted nor cleaned automatically.' },
+        { kind: 'p', text: 'Before writing config.xml, with Back up before writing enabled, the app creates config_backup_YYYYMMDD-HHMMSS.xml and keeps the latest 10 per pack folder. Snapshot overwrites also create <stem>_backup_...xml and keep the latest 10 per snapshot. Legacy config备份_ files are neither counted nor cleaned automatically.' },
         { kind: 'p', text: 'In an installed build all runtime data lives in the app data folder (platform-dependent; use Open data folder in the log drawer to get there). The tree below uses Windows separators for illustration:' },
         {
           kind: 'code',
@@ -1165,7 +1170,7 @@ const en: HelpContent = {
       id: 'faq-backup',
       title: 'Where are backups, how many are kept, and can I disable them?',
       blocks: [
-        { kind: 'p', text: 'config.xml backups are config_backup_YYYYMMDD-HHMMSS.xml in the pack folder, with the latest 5 kept per folder. Snapshot backups are <stem>_backup_...xml, with the latest 5 per snapshot. Back up before writing can be turned off in Replace options; it is on by default and shared with single replace. Legacy config备份_ files are never cleaned automatically.' },
+        { kind: 'p', text: 'config.xml backups are config_backup_YYYYMMDD-HHMMSS.xml in the pack folder, with the latest 10 kept per folder. Snapshot backups are <stem>_backup_...xml, with the latest 10 per snapshot. Back up before writing can be turned off in Replace options; it is on by default and shared with single replace. Legacy config备份_ files are never cleaned automatically.' },
       ],
     },
     {
@@ -1235,7 +1240,7 @@ const en: HelpContent = {
       id: 'faq-ai-images',
       title: 'Where are AI images stored? Can they be lost? What if Save and Replace fails?',
       blocks: [
-        { kind: 'p', text: 'Generated images live only in data\\.imgtmp\\ and are cleared on every launch. Save as or Save and Replace them or they are lost. gallery.json keeps records across sessions, but cleaned images show a placeholder. Save and Replace writes into <pack>\\_generated\\<pool>\\. If it warns that the mapping was not written, the image was saved but the profile config.xml is missing or malformed; check the pack and retry, or use Assign Replace manually.' },
+        { kind: 'p', text: 'Generated images live only in data\\.imgtmp\\ and are cleared on every launch. Save as or Save and Replace them or they are lost. gallery.json keeps records across sessions, but cleaned images show a placeholder. Save and Replace writes into <pack>\\_generated\\<pool>\\. If it warns that the mapping was not written, the image was saved but the profile config.xml is missing or malformed; check the pack and retry, or use “Choose avatar” manually.' },
       ],
     },
     {

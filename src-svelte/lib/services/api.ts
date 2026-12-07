@@ -141,6 +141,17 @@ export const api = {
       expectProfile: expectProfile ?? null,
       expectGroup: expectGroup ?? null,
     }),
+  // restoreSingleFace：单人还原——沿本档本组快照备份链往回退一步（第 1 次取最新备份并压栈，
+  // 之后每次取更早的一份、不压栈），返回本次退到的映射记录（如 "SpanMed/abc"）；
+  // null = 已退到最早一份备份，没有更早的可还原（未写盘）。
+  // 失败原因由后端 Err 文案给出（无可还原历史/备份里的图已不在包内）。
+  restoreSingleFace: (uid: string, saveBackup: boolean, expectProfile?: string, expectGroup?: string) =>
+    invoke<string | null>('restore_single_face', {
+      uid,
+      saveBackup,
+      expectProfile: expectProfile ?? null,
+      expectGroup: expectGroup ?? null,
+    }),
   // resetSingleFace：单人重掷——按标准规则给该球员重新抽图（固定重抽语义，后端单点注释）。
   resetSingleFace: (uid: string, saveBackup: boolean, expectProfile?: string, expectGroup?: string) =>
     invoke<boolean>('reset_single_face', {

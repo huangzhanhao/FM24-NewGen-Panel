@@ -368,14 +368,14 @@ const zhCN = {
       sendBtn: "去抽图",
       sendTitle: (name: string) => `以 ${name} 为数据源生成头像`,
       sent: "已选",
-      useForGen: "送生图",
+      useForGen: "AI作图",
       selected: "已是数据源",
     },
     // 结果卡「保存并替换」：生成图写入 <头像包>/_generated/<池>/ 并走单人换脸链路
     saveReplace: {
       btn: "保存并替换",
       needPlayer:
-        "需先选择球员：在「名单预览」行尾点「去抽图」或单人替换页点「送生图」",
+        "需先选择球员：在「名单预览」行尾点「去抽图」或单人替换页点「AI作图」",
       pathTitle: "保存位置",
       // 落点弹窗里显式点名保存对象：图可能有自己的球员（队列产出/旧图），不一定是工作台当前数据源
       target: (name: string) => `保存为 ${name} 的头像`,
@@ -798,13 +798,18 @@ const zhCN = {
     extraField: (n: number) => `自定义${n}`,
     noImage: "暂无图片",
     browseBtn: "选择替换的头像",
-    replaceBtn: "指定替换",
+    /** 还原替换：沿本档本组快照备份链往回退，点一次退一步 */
+    restoreBtn: "还原替换",
+    restoredOk: (uid: string, record: string) => `已把 UID ${uid} 的头像还原为 ${record}`,
+    /** 后端返回 null：备份链已退到最早一份，没有更早的可退 */
+    restoreNoMore: (uid: string) => `UID ${uid} 已退到最早的一份快照备份，没有更早的可还原了`,
+    restoreTip: "沿备份链往回退一步（第 1 次取最新备份，之后每点一次取更早的一份；退到最早一份即止）",
     /** 重掷替换：按标准规则给该球员重新抽图（后端固定重抽语义） */
     resetBtn: "重掷替换",
     resetOk: (uid: string) => `已重掷 UID ${uid} 的头像（按规则重新抽图）`,
     imageDialogTitle: "选择图片文件",
     imageFilterName: "图片",
-    missingInput: "请先搜索并选中一名球员，再选择有效图片路径",
+    missingInput: "请先搜索并选中一名球员，再从头像包里选择一张图片",
     replacedOk: (uid: string) => `已替换 UID ${uid} 的头像`,
     mappingNotFound: (uid: string) =>
       `config.xml 中未找到 UID ${uid} 的现有映射，未做修改`,
@@ -841,6 +846,8 @@ const zhCN = {
     openDirBtn: "打开数据目录",
     clearBtn: "清空显示",
     closeAria: "关闭日志面板",
+    /** 右缘拖拽手柄：宽度可调，键盘左右箭头同样可调 */
+    resizeAria: "调整日志面板宽度",
   },
 
   /** 标准规则编辑对话框 */
@@ -907,6 +914,7 @@ const zhCN = {
       flow3: ["国家块", "族群块", "_DEFAULT_ 全局块"],
       flowHint: "规则块按顺序取该种族码的规则；块内缺码会继续穿透，目录不可用时走 Fallback。",
       fileLabel: "文件",
+      appDataPath: "应用数据目录/",
     },
     folders: {
       title: "目录清单",
@@ -1017,7 +1025,7 @@ const zhCN = {
     aria: "国籍对照表",
     title: "国籍对照表",
     subtitle:
-      "三字码 ↔ 各语言国籍全称（含别名）；码与全称分开维护。保存后下一次扫描 RTF / 替换 / 提示词预览即生效，文件：data/nationalities.json",
+      "三字码 ↔ 各语言国籍全称（含别名）；码与全称分开维护。保存后下一次扫描 RTF / 替换 / 提示词预览即生效，文件：应用数据目录/data/nationalities.json",
     searchPlaceholder: "搜索三字码、语言或全称",
     countLabel: (shown: number, total: number) => `显示 ${shown} / 共 ${total} 条`,
     codeHeader: "三字码",
@@ -1400,14 +1408,14 @@ const zhTW: Dict = {
       sendBtn: "去抽圖",
       sendTitle: (name: string) => `以 ${name} 為資料來源生成頭像`,
       sent: "已選",
-      useForGen: "送生圖",
+      useForGen: "AI作圖",
       selected: "已是資料來源",
     },
     // 结果卡「保存并替换」：生成图写入 <头像包>/_generated/<池>/ 并走单人换脸链路
     saveReplace: {
       btn: "儲存並替換",
       needPlayer:
-        "需先選擇球員：在「名單預覽」行尾點「去抽圖」或單人替換頁點「送生圖」",
+        "需先選擇球員：在「名單預覽」行尾點「去抽圖」或單人替換頁點「AI作圖」",
       pathTitle: "儲存位置",
       // 落點彈窗裡顯式點名儲存對象：圖可能有自己的球員（佇列產出/舊圖），不一定是工作台目前資料來源
       target: (name: string) => `儲存為 ${name} 的頭像`,
@@ -1828,13 +1836,17 @@ const zhTW: Dict = {
     extraField: (n: number) => `自定義${n}`,
     noImage: "暫無圖片",
     browseBtn: "選擇替換的頭像",
-    replaceBtn: "指定替換",
+    /** 还原替换：把映射恢复成上一次写档前的内容（后端取最新快照备份） */
+    restoreBtn: "還原替換",
+    restoredOk: (uid: string, record: string) => `已把 UID ${uid} 的頭像還原為 ${record}`,
+    restoreNoMore: (uid: string) => `UID ${uid} 已退到最早的一份快照備份，沒有更早的可還原了`,
+    restoreTip: "沿備份鏈往回退一步（第 1 次取最新備份，之後每點一次取更早的一份；退到最早一份即止）",
     /** 重掷替换：按标准规则给该球员重新抽图（后端固定重抽语义） */
     resetBtn: "重擲替換",
     resetOk: (uid: string) => `已重擲 UID ${uid} 的頭像（按規則重新抽圖）`,
     imageDialogTitle: "選擇圖片檔案",
     imageFilterName: "圖片",
-    missingInput: "請先搜尋並選中一名球員，再選擇有效圖片路徑",
+    missingInput: "請先搜尋並選中一名球員，再從頭像包裡選擇一張圖片",
     replacedOk: (uid: string) => `已替換 UID ${uid} 的頭像`,
     mappingNotFound: (uid: string) =>
       `config.xml 中未找到 UID ${uid} 的現有對映，未做修改`,
@@ -1871,6 +1883,7 @@ const zhTW: Dict = {
     openDirBtn: "開啟資料目錄",
     clearBtn: "清空顯示",
     closeAria: "關閉日誌面板",
+    resizeAria: "調整日誌面板寬度",
   },
 
   /** 标准规则编辑对话框 */
@@ -1937,6 +1950,7 @@ const zhTW: Dict = {
       flow3: ["國家區塊", "族群區塊", "_DEFAULT_ 全域區塊"],
       flowHint: "規則區塊依序取該種族碼的規則；區塊內缺碼會繼續穿透，目錄不可用時走 Fallback。",
       fileLabel: "檔案",
+      appDataPath: "應用程式資料目錄/",
     },
     folders: {
       title: "目錄清單",
@@ -2047,7 +2061,7 @@ const zhTW: Dict = {
     aria: "國籍對照表",
     title: "國籍對照表",
     subtitle:
-      "三字碼 ↔ 各語言國籍全稱（含別名）；碼與全稱分開維護。儲存後下一次掃描 RTF / 替換 / 提示詞預覽即生效，檔案：data/nationalities.json",
+      "三字碼 ↔ 各語言國籍全稱（含別名）；碼與全稱分開維護。儲存後下一次掃描 RTF / 替換 / 提示詞預覽即生效，檔案：應用程式資料目錄/data/nationalities.json",
     searchPlaceholder: "搜尋三字碼、語言或全稱",
     countLabel: (shown: number, total: number) => `顯示 ${shown} / 共 ${total} 條`,
     codeHeader: "三字碼",
@@ -2455,14 +2469,14 @@ const en: Dict = {
       sendBtn: "Generate",
       sendTitle: (name: string) => `Generate an avatar with ${name} as the source`,
       sent: "Selected",
-      useForGen: "Send to generation",
+      useForGen: "AI image",
       selected: "Already the source",
     },
     // 结果卡「保存并替换」：生成图写入 <头像包>/_generated/<池>/ 并走单人换脸链路
     saveReplace: {
       btn: "Save & replace",
       needPlayer:
-        'Select a player first: click "Generate" at the end of a roster preview row, or "Send to generation" on the single replacement page',
+        'Select a player first: click "Generate" at the end of a roster preview row, or "AI image" on the single replacement page',
       pathTitle: "Save location",
       // Name the save target explicitly: the image may belong to its own player (queue output / older
       // image), not necessarily the workbench's current source player.
@@ -2896,14 +2910,18 @@ const en: Dict = {
     extraField: (n: number) => `Custom ${n}`,
     noImage: "No image",
     browseBtn: "Choose avatar",
-    replaceBtn: "Replace",
+    /** 还原替换：把映射恢复成上一次写档前的内容（后端取最新快照备份） */
+    restoreBtn: "Undo replace",
+    restoredOk: (uid: string, record: string) => `Restored the avatar for UID ${uid} to ${record}`,
+    restoreNoMore: (uid: string) => `UID ${uid} is already at the oldest snapshot backup — nothing earlier to restore`,
+    restoreTip: "Step back one snapshot backup per click (first click takes the newest backup, later clicks take older ones; stops at the oldest)",
     /** 重掷替换：按标准规则给该球员重新抽图（后端固定重抽语义） */
     resetBtn: "Re-roll",
     resetOk: (uid: string) =>
       `Re-rolled the avatar for UID ${uid} (redrawn per the rules)`,
     imageDialogTitle: "Select image file",
     imageFilterName: "Images",
-    missingInput: "Search and select a player first, then choose a valid image path",
+    missingInput: "Search and select a player first, then pick an image from the face pack",
     replacedOk: (uid: string) => `Replaced the avatar for UID ${uid}`,
     mappingNotFound: (uid: string) =>
       `No existing mapping for UID ${uid} in config.xml; nothing changed`,
@@ -2940,6 +2958,7 @@ const en: Dict = {
     openDirBtn: "Open data folder",
     clearBtn: "Clear view",
     closeAria: "Close log panel",
+    resizeAria: "Resize log panel",
   },
 
   /** 标准规则编辑对话框 */
@@ -3010,6 +3029,7 @@ const en: Dict = {
       flowHint:
         "Blocks are searched in order for the player's race code; a missing code falls through, and an unavailable directory uses Fallback.",
       fileLabel: "File",
+      appDataPath: "App data/",
     },
     folders: {
       title: "Directories",
@@ -3122,7 +3142,7 @@ const en: Dict = {
     aria: "Nationality table",
     title: "Nationality table",
     subtitle:
-      "Three-letter code ↔ full nationality name in each language (aliases allowed); codes and names are maintained separately, so you can register a code without a full name yet. Changes take effect on the next RTF scan / replacement / prompt preview after saving. File: data/nationalities.json",
+      "Three-letter code ↔ full nationality name in each language (aliases allowed); codes and names are maintained separately, so you can register a code without a full name yet. Changes take effect on the next RTF scan / replacement / prompt preview after saving. File: App data/data/nationalities.json",
     searchPlaceholder: "Search code, language or name",
     countLabel: (shown: number, total: number) => `Showing ${shown} / ${total}`,
     codeHeader: "Code",

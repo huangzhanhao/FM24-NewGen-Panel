@@ -7,6 +7,7 @@
   import { untrack } from "svelte";
   import { api } from "../../services/api";
   import { createAvatarBlobs } from "../../avatarBlobs.svelte";
+  import { bytesToBlobUrl } from "../../services/images";
   import { showError } from "../../ui/dialog";
   import { t } from "../../text";
   import { appStore, basedValue, filterPlayers, refreshAfterMappingWrite, tip } from "../../stores/app.svelte";
@@ -36,11 +37,62 @@
   const browseMode = $derived(appStore.browseMode);
   /** 单人写盘在途：从点击到命令返回的这段时间里，预览目标必须冻结。 */
   let writing = $state(false);
-  /** 写档类按钮的统一禁用判据：写档中、单人写盘在途或浏览态。 */
-  const writeBlocked = $derived(busy || writing || browseMode);
-  /** 会改变「当前预览对象」的交互（搜索/上一个/下一个/选图）：写盘期间一律锁死。
+
+  // ---- 选图后的二次确认 ---------------------------------------------------------------------------------------------
+  /** 待确认的一次单人替换。选到文件的那一刻即冻结写入目标（uid + 姓名 + 档 + 组），与 AI 工作台
+   *  「保存并替换」同一约定：弹窗期间无论预览怎么变，弹窗里核对的就是最终要写的那一个。 */
+  type PendingReplace = {
+    uid: string;
+    /** 展示名：名单里的姓名，没有姓名时退回 UID */
+    name: string;
+    /** 所选图片的绝对路径（后端要求位于当前头像包内） */
+    image: string;
+    profile: string;
+    group: string;
+    /** 只对这一次写入生效的备份开关：初值取替换台总开关，可在弹窗里当场改 */
+    backup: boolean;
+  };
+  let pending = $state<PendingReplace | null>(null);
+  /** 所选新图的 blob URL（'' = 尚未就绪或已回收）。弹窗以它非空为打开条件：
+   *  图片读完并解码后才赋值，弹窗一出现两张头像就都在，不会先空框后补图。 */
+  let pickedUrl = $state("");
+  /** 在用的新图 URL（回收用；不用 $state，避免被 effect 追踪）。 */
+  let pickedLive = "";
+  /** 本卡是否仍挂载：读图是异步的，读完时卡片可能已随切换工作台销毁，那时的 URL 要就地回收。 */
+  let mounted = true;
+
+  /** 换上新图 URL：先回收上一张。blob URL 不随 <img> 消失自动释放，反复选图会堆积。 */
+  function setPickedUrl(url: string) {
+    if (pickedLive) URL.revokeObjectURL(pickedLive);
+    pickedLive = url;
+    pickedUrl = url;
+  }
+
+  /** 结束确认流程并丢弃本次选图：没有写入时界面回到选图前的样子（卡片头像从未变过）。
+   *  写盘在途不许调用（按钮禁用、Esc 与点遮罩都先判 writing）。 */
+  function closePending() {
+    pending = null;
+    setPickedUrl("");
+  }
+
+  /** 卸载时回收新图 URL，并让仍在途的读图知道组件已不在。 */
+  $effect(() => () => {
+    mounted = false;
+    setPickedUrl("");
+  });
+
+  /** 确认流程进行中（选到文件起算，含读图阶段）：卡片上会换人或写档的交互一律锁死。 */
+  const confirming = $derived(pending !== null);
+  /** 写档类按钮的统一禁用判据：写档中、单人写盘在途、确认流程中或浏览态。 */
+  const writeBlocked = $derived(busy || writing || browseMode || confirming);
+  /** 会改变「当前预览对象」的交互（搜索/上一个/下一个/选图）：写盘期间或确认流程中一律锁死。
    *  否则 A 的请求还在路上，用户翻到 B，成功提示与刷新就会指向 B（实际写的是 A）。 */
-  const locked = $derived(busy || writing);
+  const locked = $derived(busy || writing || confirming);
+
+  /** Esc 关闭确认弹窗（与点遮罩、「取消」同口径：丢弃本次选图，不写档）；写盘在途时不响应。 */
+  function onWindowKey(e: KeyboardEvent) {
+    if (e.key === "Escape" && pending && !writing) closePending();
+  }
 
   // 名单全量：由共享源唯一持有（与「名单预览」表读同一份数组，全局只有一份十几万行）。
   // 本卡不再自己拉流——换代（rosterVersion）由共享源自动重取，本卡只在搜索时读它。
@@ -99,7 +151,7 @@
    *  导航退化为整份名单——否则「上一个/下一个」会永远停在禁用态（旧实现只认多命中）。
    *  名单里找不到则退回按 UID 直查（未扫描名单时仍能预览映射），此时没有可导航的列表 */
   async function runSearch() {
-    if (writing) return; // 写盘期间目标已冻结：搜索会换人，直接拒绝（输入框也已禁用）
+    if (writing || confirming) return; // 写盘/确认期间目标已冻结：搜索会换人，直接拒绝（输入框也已禁用）
     const word = appStore.viewer.query.trim();
     if (!word) return;
     // 命中口径 = store 的 filterPlayers（与「名单预览」同一份实现）
@@ -122,60 +174,100 @@
 
   /** 上一个/下一个：在导航列表（多命中集或整份名单）里前后移动（到头即禁用，不循环） */
   async function stepMatch(delta: number) {
-    if (writing) return; // 同上：写盘期间不允许换人
+    if (writing || confirming) return; // 同上：写盘/确认期间不允许换人
     const i = appStore.viewer.matchIdx + delta;
     if (i < 0 || i >= appStore.viewer.matches.length) return;
     appStore.viewer.matchIdx = i;
     await loadPreview(appStore.viewer.matches[i]);
   }
 
-  /** 「选择替换的头像」= 选图 + 立即替换（原「指定替换」已并入此按钮，不再有「选了图还没写」的中间态）。
+  /** 等一张图片真正解码完成；显示不了（文件损坏、不是图片）即拒绝。
+   *  弹窗要在图片可显示之后才出现，解码不过的文件也在这一步就拦下，不进入确认。 */
+  function whenDecoded(url: string, path: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const probe = new Image();
+      probe.onload = () => void probe.decode().then(resolve, reject);
+      probe.onerror = () => reject(new Error(t.viewer.pickedUnreadable(path)));
+      probe.src = url;
+    });
+  }
+
+  /** 「选择替换的头像」= 选图 → 读图 → 二次确认 → 写档。确认之前不写任何东西。
    *  对话框默认落在当前头像包目录，从源头减少选到包外图片（后端 replace_single_face 拒包外路径）。
-   *  取消 → 不改任何状态；选到文件 → 先落到 imgPathInput（悬停回显「上一次写入的图」）再写档。 */
+   *  取消文件对话框 → 不改任何状态；选到文件 → 冻结写入目标并读图，图能显示了才弹确认。 */
   async function browseAndReplace() {
     const target = appStore.viewer.previewedUid;
-    if (!target) return; // 按钮已禁用，这里兜底
+    if (!target || writing || pending) return; // 按钮已禁用，这里兜底
     const file = await open({
       filters: [{ name: t.viewer.imageFilterName, extensions: ["png", "jpg", "jpeg"] }],
       title: t.viewer.imageDialogTitle,
       defaultPath: snap?.currentGroup ?? undefined,
     });
     if (typeof file !== "string") return;
-    appStore.viewer.imgPathInput = file;
-    await replaceIt(target, file);
+    if (!mounted || writing || pending) return; // 文件对话框期间状态不会被改动，仍按选图时的判据兜底一次
+    // 【选到文件即冻结】uid/姓名/档/组在任何 await 之前取定：读图期间预览或作用域若变了，
+    // 弹窗里核对的与实际写入的就会不是同一个人、不在同一个档。
+    pending = {
+      uid: target,
+      name: rec?.name?.trim() || target,
+      image: file,
+      profile: snap?.currentProfile ?? "",
+      group: snap?.currentGroup ?? "",
+      backup: appStore.saveBackup, // 初值取全局开关，可在弹窗里当场改（只影响这一次）
+    };
+    try {
+      const url = bytesToBlobUrl(file, await api.readImage(file));
+      await whenDecoded(url, file);
+      // 读完时卡片已销毁、或本次选图已被取消：这张图不再有人显示，就地回收
+      if (!mounted || pending?.image !== file) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+      setPickedUrl(url); // 到这里图已可显示：赋值即弹窗
+    } catch (e) {
+      closePending(); // 读不出、显示不了的图不进确认；下次选图重新来
+      await showError(e);
+    }
   }
 
-  /** 执行单人替换：写入目标在选图那一刻冻结（uid + 档 + 组），之后不再读实时预览态。
-   *  【为什么必须冻结】后端要读整档 XML，是秒级的；期间用户点「下一个」就会让
-   *  「写的是谁 / 提示里说谁 / 刷新谁」三处指向不同的人。冻结后三处都只认 target。
-   *  图片路径由调用方显式传入（不再读 imgPathInput），避免状态与实际写的图不一致。 */
-  async function replaceIt(target: string, image: string) {
-    if (!target || !image) {
-      await message(t.viewer.missingInput, { title: t.dialog.error });
-      return;
-    }
-    if (writing) return; // 连点防御（按钮已禁用，这里兜底）
-    const profile = snap?.currentProfile ?? "";
-    const group = snap?.currentGroup ?? "";
-    writing = true;
+  /** 执行单人替换：只使用确认弹窗里冻结的那一份（目标 uid、图片、档/组、备份开关），不读实时预览态。
+   *  【为什么必须冻结】后端要读整档 XML，是秒级的；期间预览若变了，
+   *  「写的是谁 / 提示里说谁 / 刷新谁」三处会指向不同的人。冻结后三处都只认这份快照。
+   *  返回 true = 本次写入已有定论（已替换 / 未命中），确认弹窗随之关闭；
+   *  false = 后端报错，弹窗保留，用户看完报错后可直接重试或取消，不必重新选图。 */
+  async function replaceIt(p: PendingReplace): Promise<boolean> {
     try {
-      // 备份开关读「替换执行」面板的同一共享值：关掉后单人替换也不备份。
-      // 档/组随请求带给后端，在写锁内比对——确认后切档，这次写入会被拒绝而不是写错档。
-      const hit = await api.replaceSingleFace(target, image, appStore.saveBackup, profile, group);
+      // 档/组随请求带给后端，在写锁内比对——弹窗打开后作用域若变了，这次写入会被拒绝而不是写错档。
+      const hit = await api.replaceSingleFace(p.uid, p.image, p.backup, p.profile, p.group);
       // hit=true 命中并替换；false 表示 config.xml 里本来就没这个 UID，未做修改
+      // 这张图已作为写入目标发出：记下它，悬停「选择替换的头像」可回看「上一次写入的图」
+      appStore.viewer.imgPathInput = p.image;
       // 先刷新再弹窗：message 是模态，resolve 于用户点「确定」，放在它后面会让界面在整个弹窗期间停在旧映射
       if (hit) await refreshAfterMappingWrite();
-      await message(hit ? t.viewer.replacedOk(target) : t.viewer.mappingNotFound(target), {
+      await message(hit ? t.viewer.replacedOk(p.uid) : t.viewer.mappingNotFound(p.uid), {
         title: hit ? t.dialog.info : t.dialog.warning,
       });
-      // imgPathInput 不清空：它现在表示「上一次写入的图」，写成功后悬停按钮仍可回看
       // 只刷新仍停在这一张的卡片：用户若已翻到别人，不把他拽回来
-      if (appStore.viewer.previewedUid === target) await loadPreview(target);
+      if (appStore.viewer.previewedUid === p.uid) await loadPreview(p.uid);
+      return true;
     } catch (e) {
       await showError(e);
+      return false;
+    }
+  }
+
+  /** 确认替换：弹窗里的「确认替换」。写盘期间弹窗保持打开（两枚按钮禁用），有定论后才关。 */
+  async function confirmReplace() {
+    const p = pending;
+    if (!p || writing) return;
+    writing = true;
+    let settled = false;
+    try {
+      settled = await replaceIt(p);
     } finally {
       writing = false;
     }
+    if (settled) closePending();
   }
 
   /** 还原替换：沿「本档本组快照备份链」往回退——点一次退一步。
@@ -184,7 +276,7 @@
    *  「上次退到哪」由后端会话游标记着，不靠「取最新备份」推断（那正是 A/B 循环 bug 的成因）。 */
   async function restoreIt() {
     const target = appStore.viewer.previewedUid;
-    if (!target || writing) return;
+    if (!target || writing || confirming) return;
     const profile = snap?.currentProfile ?? "";
     const group = snap?.currentGroup ?? "";
     writing = true;
@@ -209,7 +301,7 @@
    *  用于撤销手动指定、回到规则抽图结果。与 imgPathInput 无关：不读也不清 */
   async function resetReplace() {
     const target = appStore.viewer.previewedUid;
-    if (!target || writing) return;
+    if (!target || writing || confirming) return;
     const profile = snap?.currentProfile ?? "";
     const group = snap?.currentGroup ?? "";
     writing = true;
@@ -393,10 +485,10 @@
     </div>
 
     <!-- 动作行：四枚按钮同一行（选择替换的头像 / 还原替换 / 重掷替换 / AI作图）。
-         选图与写档已合并：第一枚选完图立即落盘，因此它是本行唯一的主操作（btn primary） -->
+         第一枚选完图先弹确认（新旧头像对照），确认后才落盘，因此它是本行唯一的主操作（btn primary） -->
     <div class="replace-actions">
-      <!-- 选图即替换：选完后直接写档，没有二次确认；写完悬停可回看「上一次写入的图」。
-           写档三前提都在：当前组存在、已预览球员、不在写盘/浏览态 -->
+      <!-- 选图 → 读图 → 二次确认 → 写档。写档前提都在：当前组存在、已预览球员、不在写盘/确认/浏览态；
+           写完悬停可回看「上一次写入的图」 -->
       <button class="btn primary" onclick={browseAndReplace}
         disabled={!snap?.currentGroup || !appStore.viewer.previewedUid || writeBlocked}
         use:tip={appStore.viewer.imgPathInput || undefined}>{t.viewer.browseBtn}</button
@@ -419,3 +511,92 @@
     </div>
   </div>
 </div>
+
+<!-- 选图后的二次确认：并排对照当前头像与所选新图，点「确认替换」才写档。
+     打开条件是「有待确认的替换」且「新图已读完并可显示」（pickedUrl 非空），所以弹窗一出现两张图都在。
+     点遮罩空白处 / 「取消」/ Esc 均为取消（丢弃本次选图，不写档）；写盘在途时这些入口全部不响应。 -->
+<svelte:window onkeydown={onWindowKey} />
+
+{#if pending && pickedUrl}
+  <div
+    class="modal-overlay"
+    role="presentation"
+    onclick={(e) => {
+      if (e.target === e.currentTarget && !writing) closePending();
+    }}
+  >
+    <div class="modal narrow" role="dialog" aria-modal="true" aria-label={t.viewer.confirmTitle}>
+      <div class="modal-title">{t.viewer.confirmTitle}</div>
+      <div class="modal-body">
+        <p class="confirm-target">{t.viewer.confirmTarget(pending.name, pending.uid)}</p>
+        <!-- 新旧对照：两张头像沿用卡片头像的同一套几何（全局 .face / .face-empty） -->
+        <div class="face-compare">
+          <figure>
+            {#if face.urls[FACE]}
+              <img class="face" src={face.urls[FACE]} alt={t.viewer.currentFace} />
+            {:else}
+              <div class="face-empty">{t.viewer.noImage}</div>
+            {/if}
+            <figcaption>{t.viewer.currentFace}</figcaption>
+          </figure>
+          <span class="face-arrow"><Icon name="chevronRight" size={16} /></span>
+          <figure>
+            <img class="face" src={pickedUrl} alt={t.viewer.newFace} />
+            <figcaption>{t.viewer.newFace}</figcaption>
+          </figure>
+        </div>
+        <p class="picked-path mono" use:tip={pending.image}>{pending.image}</p>
+        <!-- 备份开关只作用于这一次写入：默认跟随替换台的总开关，可当场改 -->
+        <label class="switch confirm-backup">
+          <input type="checkbox" bind:checked={pending.backup} disabled={writing} />
+          <span class="track"></span>{t.viewer.confirmBackup}
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" onclick={closePending} disabled={writing}>{t.viewer.confirmCancel}</button>
+        <button class="btn primary" onclick={() => void confirmReplace()} disabled={writing}>
+          {writing ? t.viewer.confirmBusy : t.viewer.confirmBtn}
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+<style>
+  /* 只写弹窗内的排版：窄尺寸由 app.css 的 .modal.narrow 给，两张头像的几何复用全局 .face / .face-empty */
+  .confirm-target {
+    margin: 0 0 var(--sp-5);
+    color: var(--text-1);
+    font-size: var(--fs-md);
+    word-break: break-all;
+  }
+  /* 新旧对照：窗口窄到放不下并排时整张折行，不压缩头像 */
+  .face-compare {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-5) var(--sp-6);
+    margin-bottom: var(--sp-5);
+  }
+  .face-compare figure {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--sp-3);
+  }
+  .face-compare figcaption {
+    font-size: var(--fs-sm);
+    color: var(--text-3);
+  }
+  .face-arrow { flex: none; color: var(--text-3); }
+  .picked-path {
+    margin: 0 0 var(--sp-5);
+    font-size: var(--fs-sm);
+    color: var(--text-2);
+    word-break: break-all;
+  }
+  /* 弹窗正文是纵向 flex：开关按自身内容取宽，不被拉伸成整行 */
+  .confirm-backup { align-self: flex-start; }
+</style>

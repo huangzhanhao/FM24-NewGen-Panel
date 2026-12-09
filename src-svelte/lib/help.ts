@@ -100,11 +100,11 @@ const zhCN: HelpContent = {
         {
           kind: 'list',
           items: [
-            '当前任务卡固定显示「头像包 / RTF 名单 / config.xml」三行路径。长路径默认显示尾部，悬停可看完整路径；未关联头像包时路径框为空、按钮置灰并提示原因。',
+            '当前任务卡自上而下是四行路径：头像包目录、头像包 config.xml、当前文件（名单来源）、存档 config.xml。长路径默认显示尾部，悬停可看完整路径；未关联头像包时路径框为空、按钮置灰并提示原因。',
             '检查完整性：按规则 json 的 FolderList 判定头像包属于标准一 / 标准二 / 标准三，或「无法识别」；缺失目录时可点「一键创建缺失目录」；多出的目录不会进入抽图池。切换组后检查结果自动重置；切档后若组名相同则沿用上一份结论，建议重新检查。',
             '扫描头像：遍历头像包并缓存图片索引，摘要写入日志，同时记录目录签名；替换时优先复用缓存。',
-            '选择RTF：挑选 FM 导出的 RTF；扫描RTF：立即解析并填充名单预览。浏览态下「选择RTF」置灰。',
-            'config.xml 行：读取快照解析当前档的存档 XML 快照并在「快照预览」中展示映射；查看位置打开快照所在目录。两者都依赖快照文件已生成（执行替换后才有）。',
+            '名单来源分三路：RTF / FM24 存档 / 运行中游戏，切换只改「当前文件」行，不自动扫描。RTF 路提供「选择RTF」「扫描RTF」；存档路提供「选择存档」「扫描存档」；运行中游戏路只有「读取游戏」。扫描即解析并填充名单预览，三路填的是同一份缓存。浏览态下选择与扫描按钮全部置灰。',
+            '两行 config.xml 是两份文件：头像包 config.xml 是 FM 实际读取的 live 映射，存档 config.xml 是本档本组的快照副本。每行的「读取快照」把该文件解析进「快照预览」，「打开文件」在资源管理器中定位它；文件不存在时两键都置灰（存档快照要执行过一次替换才生成）。',
             '规则配置：结构化编辑标准规则，左侧分区为概览 / 目录清单 / 国籍映射 / 种族码修正 / 规则块 / 全局设置，也可切到「源码」直接改 JSON。保存前做结构校验，非法内容不会写盘。',
             '国籍对照表：维护三字码与各语言国籍全称、别名，支持新增语言；保存后下一次扫描 RTF、替换或提示词预览即生效。',
           ],
@@ -152,7 +152,7 @@ const zhCN: HelpContent = {
     {
       id: 'single',
       title: '单人微调',
-      summary: '搜索球员、选图即替换、还原替换、重掷替换与 AI 作图。',
+      summary: '搜索球员、选图替换、还原替换、重掷替换与 AI 作图。',
       blocks: [
         { kind: 'p', text: '单人替换卡常驻替换台左栏，与批量替换同为写操作。' },
         {
@@ -160,7 +160,7 @@ const zhCN: HelpContent = {
           items: [
             '输入 UID 或关键词后回车搜索；命中多个时用「上一个 / 下一个」切换。',
             '卡片显示当前映射、球员信息与头像预览；字段较多时自动换行。',
-            '点「选择替换的头像」挑一张图，选完立即写入，只改写这一条映射；选错了用「还原替换」退回上一次写档前的头像。',
+            '点「选择替换的头像」挑一张图后，确认弹窗并排显示当前头像与所选新图，点「确认替换」后才写入，只改写这一条映射；弹窗里的备份开关只作用于这一次写入，默认跟随批量替换卡的「写入前备份」。取消或按 Esc 不写入。选错了用「还原替换」退回上一次写档前的头像。',
             '「还原替换」需要该档该头像包有过写入记录（后端取最新一份快照备份）；图已被移走时会明确报错，不会写回空映射。',
             '「还原替换」是沿快照备份链往回退：每点一次退一步（第 1 次取最新备份，同时把当前状态存进备份栈；之后每点一次取更早的一份，不再压栈），退到最早一份时提示没有更早的可还原。',
             '「重掷替换」按标准规则给该球员重新抽图并写回。',
@@ -193,7 +193,7 @@ const zhCN: HelpContent = {
             '生成图只存于会话临时目录 .imgtmp\\，每次启动清理；不手动保存或保存并替换就会丢失。gallery.json 跨会话保留记录，但图片被清理后只显示占位。',
           ],
         },
-        { kind: 'p', text: '批量队列：在名单预览勾选当前筛选结果中的球员（跨页保留）后点「加入队列（N）」；AI 台底部队列坞常驻，顶栏 ③ 显示排队中 + 生成中数量角标。' },
+        { kind: 'p', text: '批量队列：在名单预览勾选当前筛选结果中的球员（跨页保留）后点「加入队列（N）」；AI 台左栏「球员源 · 单人」卡下方的队列坞常驻（空队列也显示空态提示），顶栏 ③ 显示排队中 + 生成中数量角标。' },
         {
           kind: 'list',
           items: [
@@ -413,7 +413,7 @@ const zhCN: HelpContent = {
       id: 'faq-ai-queue',
       title: '批量生成队列怎么用？',
       blocks: [
-        { kind: 'p', text: '在名单预览勾选当前筛选结果中的球员（跨页保留）→ 点「加入队列（N）」；AI 台底部队列坞常驻，顶栏 ③ 显示数量角标。确认方式分手动确认 / 全自动：手动模式需逐条核对参数并点「确认」，未全部确认不能启动；全自动直接启动，收尾后把本批成功的图按 UID 整批一次写入 config.xml（每名球员取第一张）。可只跑勾选条目，其余留在队列；运行中可取消（未提交立即停止，已提交等返回并计费）；失败条目可重试，错误会按类别给出处置建议。' },
+        { kind: 'p', text: '在名单预览勾选当前筛选结果中的球员（跨页保留）→ 点「加入队列（N）」；AI 台左栏「球员源 · 单人」卡下方的队列坞常驻，顶栏 ③ 显示数量角标。确认方式分手动确认 / 全自动：手动模式需逐条核对参数并点「确认」，未全部确认不能启动；全自动直接启动，收尾后把本批成功的图按 UID 整批一次写入 config.xml（每名球员取第一张）。可只跑勾选条目，其余留在队列；运行中可取消（未提交立即停止，已提交等返回并计费）；失败条目可重试，错误会按类别给出处置建议。' },
       ],
     },
     {
@@ -521,11 +521,11 @@ const zhTW: HelpContent = {
         {
           kind: 'list',
           items: [
-            '目前任務卡固定顯示「頭像包 / RTF 名單 / config.xml」三列路徑。長路徑預設顯示尾端，懸停可看完整路徑；未關聯頭像包時路徑框為空、按鈕變灰並提示原因。',
+            '目前任務卡自上而下是四列路徑：頭像包目錄、頭像包 config.xml、目前檔案（名單來源）、存檔 config.xml。長路徑預設顯示尾端，懸停可看完整路徑；未關聯頭像包時路徑框為空、按鈕變灰並提示原因。',
             '檢查完整性：按規則 json 的 FolderList 判定頭像包屬於標準一 / 標準二 / 標準三，或「無法辨識」；缺少目錄時可點「一鍵建立缺少目錄」；多出的目錄不會進入抽圖池。切換組後檢查結果自動重置；切檔後若組名相同則沿用上一份結論，建議重新檢查。',
             '掃描頭像：走訪頭像包並快取圖片索引，摘要寫入日誌，同時記錄目錄簽章；替換時優先重用快取。',
-            '選擇RTF：挑選 FM 匯出的 RTF；掃描RTF：立即解析並填充名單預覽。瀏覽狀態下「選擇RTF」變灰。',
-            'config.xml 列：讀取快照解析目前檔的存檔 XML 快照並在「快照預覽」中展示對應；查看位置開啟快照所在目錄。兩者都依賴快照檔案已生成（執行替換後才有）。',
+            '名單來源分三路：RTF / FM24 存檔 / 執行中遊戲，切換只改「目前檔案」列，不自動掃描。RTF 路提供「選擇RTF」「掃描RTF」；存檔路提供「選擇存檔」「掃描存檔」；執行中遊戲路只有「讀取遊戲」。掃描即解析並填充名單預覽，三路填的是同一份快取。瀏覽狀態下選擇與掃描按鈕全部變灰。',
+            '兩列 config.xml 是兩份檔案：頭像包 config.xml 是 FM 實際讀取的 live 對應，存檔 config.xml 是本檔本組的快照副本。每列的「讀取快照」把該檔案解析進「快照預覽」，「開啟檔案」在檔案總管中定位它；檔案不存在時兩鍵都變灰（存檔快照要執行過一次替換才生成）。',
             '規則設定：結構化編輯標準規則，左側分區為概覽 / 目錄清單 / 國籍對應 / 種族碼修正 / 規則區塊 / 全域設定，也可切到「原始碼」直接改 JSON。儲存前做結構驗證，非法內容不會寫入磁碟。',
             '國籍對照表：維護三字碼與各語言國籍全稱、別名，支援新增語言；儲存後下一次掃描 RTF、替換或提示詞預覽即生效。',
           ],
@@ -573,7 +573,7 @@ const zhTW: HelpContent = {
     {
       id: 'single',
       title: '單人微調',
-      summary: '搜尋球員、選圖即替換、還原替換、重擲替換與 AI 作圖。',
+      summary: '搜尋球員、選圖替換、還原替換、重擲替換與 AI 作圖。',
       blocks: [
         { kind: 'p', text: '單人替換卡常駐替換台左欄，與批次替換同為寫入操作。' },
         {
@@ -581,7 +581,7 @@ const zhTW: HelpContent = {
           items: [
             '輸入 UID 或關鍵字後按 Enter 搜尋；命中多個時用「上一個 / 下一個」切換。',
             '卡片顯示目前對應、球員資訊與頭像預覽；欄位較多時自動換行。',
-            '點「選擇替換的頭像」挑一張圖，選完立即寫入，只改寫這一筆對應；選錯了用「還原替換」退回上一次寫檔前的頭像。',
+            '點「選擇替換的頭像」挑一張圖後，確認彈窗並排顯示當前頭像與所選新圖，點「確認替換」後才寫入，只改寫這一筆對應；彈窗裡的備份開關只作用於這一次寫入，預設跟隨批次替換卡的「寫入前備份」。取消或按 Esc 不寫入。選錯了用「還原替換」退回上一次寫檔前的頭像。',
             '「還原替換」需要該檔該頭像包有過寫入記錄（後端取最新一份快照備份）；圖已被移走時會明確報錯，不會寫回空對應。',
             '「還原替換」是沿快照備份鏈往回退：每點一次退一步（第 1 次取最新備份，同時把當前狀態存進備份棧；之後每點一次取更早的一份，不再壓棧），退到最早一份時提示沒有更早的可還原。',
             '「重擲替換」按標準規則給該球員重新抽圖並寫回。',
@@ -614,7 +614,7 @@ const zhTW: HelpContent = {
             '生成圖只存於工作階段暫存目錄 .imgtmp\\，每次啟動清理；不手動儲存或儲存並替換就會遺失。gallery.json 跨工作階段保留記錄，但圖片被清理後只顯示佔位。',
           ],
         },
-        { kind: 'p', text: '批次佇列：在名單預覽勾選目前篩選結果中的球員（跨頁保留）後點「加入佇列（N）」；AI 台底部佇列塢常駐，頂欄 ③ 顯示排隊中 + 生成中數量角標。' },
+        { kind: 'p', text: '批次佇列：在名單預覽勾選目前篩選結果中的球員（跨頁保留）後點「加入佇列（N）」；AI 台左欄「球員源 · 單人」卡下方的佇列塢常駐（空佇列也顯示空狀態提示），頂欄 ③ 顯示排隊中 + 生成中數量角標。' },
         {
           kind: 'list',
           items: [
@@ -834,7 +834,7 @@ const zhTW: HelpContent = {
       id: 'faq-ai-queue',
       title: '批次生成佇列怎麼用？',
       blocks: [
-        { kind: 'p', text: '在名單預覽勾選目前篩選結果中的球員（跨頁保留）→ 點「加入佇列（N）」；AI 台底部佇列塢常駐，頂欄 ③ 顯示數量角標。確認方式分手動確認 / 全自動：手動模式需逐筆核對參數並點「確認」，未全部確認不能啟動；全自動直接啟動，收尾後把本批成功的圖按 UID 整批一次寫入 config.xml（每名球員取第一張）。可只跑勾選項目，其餘留在佇列；執行中可取消（未提交立即停止，已提交等返回並計費）；失敗項目可重試，錯誤會按類別給出處置建議。' },
+        { kind: 'p', text: '在名單預覽勾選目前篩選結果中的球員（跨頁保留）→ 點「加入佇列（N）」；AI 台左欄「球員源 · 單人」卡下方的佇列塢常駐，頂欄 ③ 顯示數量角標。確認方式分手動確認 / 全自動：手動模式需逐筆核對參數並點「確認」，未全部確認不能啟動；全自動直接啟動，收尾後把本批成功的圖按 UID 整批一次寫入 config.xml（每名球員取第一張）。可只跑勾選項目，其餘留在佇列；執行中可取消（未提交立即停止，已提交等返回並計費）；失敗項目可重試，錯誤會按類別給出處置建議。' },
       ],
     },
     {
@@ -942,11 +942,11 @@ const en: HelpContent = {
         {
           kind: 'list',
           items: [
-            'The task card shows three paths: face pack, RTF list, and config.xml. Long paths show their tail; hover for the full path. Without a linked pack the fields are empty and buttons are disabled with a reason.',
+            'The task card has four path rows top to bottom: face pack folder, face pack config.xml, current file (roster source), and save config.xml. Long paths show their tail; hover for the full path. Without a linked pack the fields are empty and buttons are disabled with a reason.',
             'Check integrity compares pack folders with the rule FolderList and classifies the pack as standard 1, 2, 3, or unrecognized. Missing folders can be created in one click; extra folders never enter the draw pool. Switching group resets the result; switching profile keeps the previous result when the group name is unchanged, so re-check is recommended.',
             'Scan faces walks the pack, caches a picture index, logs a summary, and records a directory signature. Replacing reuses this cache when possible.',
-            'Choose RTF picks an FM export. Scan RTF parses it immediately and fills the roster preview. Choose RTF is disabled while browsing.',
-            'The config.xml row offers Read Snapshot, which parses the current profile snapshot XML into the Snapshot preview, and Show Location, which opens the snapshot folder. Both need a snapshot file, which exists after a replace run.',
+            'The roster source has three routes: RTF, FM24 save, and running game; switching only changes the current-file row and never scans on its own. RTF offers Choose RTF / Scan RTF, the save route offers Choose save / Scan save, and the running-game route offers Read game only. A scan parses the file and fills the roster preview, and all three routes feed the same cache. While browsing, every choose and scan button is disabled.',
+            'The two config.xml rows are two different files: the face pack config.xml is the live mapping FM reads, the save config.xml is this profile-and-group snapshot copy. Read Snapshot on either row parses that file into the Snapshot preview, and Open file locates it in the file manager; both buttons are disabled when the file is missing (the save snapshot only exists after one replace run).',
             'Rules opens the structured rule editor: Overview, Folder list, Nationality map, Ethnicity fixups, Rule blocks, and Global settings, plus a Source JSON tab. Saving validates structure and never writes invalid content.',
             'Nationalities maintains three-letter codes, full names and aliases per language, and lets you add languages. Saving applies to the next RTF scan, replace run, or prompt preview.',
           ],
@@ -994,7 +994,7 @@ const en: HelpContent = {
     {
       id: 'single',
       title: 'Single-player tweaks',
-      summary: 'Search, pick a face and write it, undo the last replace, re-roll, and send a player to AI image generation.',
+      summary: 'Search, pick and confirm a face, undo the last replace, re-roll, and send a player to AI image generation.',
       blocks: [
         { kind: 'p', text: 'The single replace card lives in the replace workbench and is also a write operation.' },
         {
@@ -1002,7 +1002,7 @@ const en: HelpContent = {
           items: [
             'Type a UID or keyword and press Enter. Use Previous and Next when several players match.',
             'The card shows the current mapping, player details, and a face preview, wrapping automatically when fields are long.',
-            '“Choose avatar” picks an image and writes it right away; only that mapping changes. “Undo replace” puts the row back to its pre-write state (it reads the newest snapshot backup of this save and pack).',
+            '“Choose avatar” opens a confirmation that shows the current and the new avatar side by side. Nothing is written until you click “Replace”; only that mapping changes. The backup switch in the dialog applies to this one write only and starts from the batch replace card’s switch. Cancel or Esc writes nothing. “Undo replace” puts the row back to its pre-write state (it reads the newest snapshot backup of this save and pack).',
             '“Undo replace” walks back along the snapshot backups, one step per click: the first click takes the newest backup and stores the current state as a new backup; later clicks take older backups without adding new ones, and it stops at the oldest.',
             'Re-roll draws a new face for this player using the standard rules and writes it back.',
             '“AI image” makes this player the AI generation source and switches to the AI workbench.',
@@ -1034,7 +1034,7 @@ const en: HelpContent = {
             'Generated images live only in the session folder .imgtmp\\ and are cleared on every launch. Save or Save and Replace them or they are lost. gallery.json keeps records across sessions, but cleaned images show a placeholder.',
           ],
         },
-        { kind: 'p', text: 'Batch queue: select current-page players in the roster and click Add to Queue (N). The queue dock stays at the bottom of the AI bench, and top bar ③ shows queued plus generating counts.' },
+        { kind: 'p', text: 'Batch queue: select current-page players in the roster and click Add to Queue (N). The queue card sits permanently under the “Player source · single” card in the AI bench left column (it shows an empty state too), and top bar ③ shows queued plus generating counts.' },
         {
           kind: 'list',
           items: [
@@ -1254,7 +1254,7 @@ const en: HelpContent = {
       id: 'faq-ai-queue',
       title: 'How does the batch generation queue work?',
       blocks: [
-        { kind: 'p', text: 'Select current-page players in the roster and click Add to Queue (N). The queue dock stays at the bottom of the AI bench, and top bar ③ shows the count. Confirmation is Manual or Automatic: Manual requires checking each row and clicking Confirm, and the run cannot start until all are confirmed; Automatic starts immediately and, once the run finishes, writes the batch\'s successful images into config.xml by UID in one pass (first image per player). You can run only checked rows. Cancel stops unsubmitted jobs at once and lets submitted ones finish and bill. Failed rows can be retried, with error guidance by category.' },
+        { kind: 'p', text: 'Select current-page players in the roster and click Add to Queue (N). The queue card sits permanently under the “Player source · single” card in the AI bench left column, and top bar ③ shows the count. Confirmation is Manual or Automatic: Manual requires checking each row and clicking Confirm, and the run cannot start until all are confirmed; Automatic starts immediately and, once the run finishes, writes the batch\'s successful images into config.xml by UID in one pass (first image per player). You can run only checked rows. Cancel stops unsubmitted jobs at once and lets submitted ones finish and bill. Failed rows can be retried, with error guidance by category.' },
       ],
     },
     {

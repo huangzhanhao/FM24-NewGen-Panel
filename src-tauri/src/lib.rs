@@ -437,7 +437,7 @@ pub fn run() {
             commands::set_current_fm,         // 设置当前组的 FM 存档（不清名单缓存）
             commands::set_current_group,      // 切换当前头像包（组）
             commands::delete_group,           // 删除组
-            commands::validate_image_dirs,    // 校验 14 个种族目录是否齐全
+            commands::validate_image_dirs,    // 校验 14 个种族目录是否齐全（仅测试与内部复用，前端不再调用）
             commands::check_integrity, // 检查完整性：识别头像包标准（图片直铺 / 标准二 14 目录 / 标准三 126 目录）并给出缺失目录
             commands::create_missing_dirs, // 批量创建缺失目录
             commands::scan_images,     // 扫描头像：建图片索引缓存（供替换复用），结果写日志
@@ -446,7 +446,7 @@ pub fn run() {
             commands::scan_fm_memory,  // 运行游戏读取：读 FM 进程内存并填充预览缓存
             commands::probe_pack,      // 静默探活头像包（就绪胶囊用，不写日志/进度）
             commands::open_rules_dir,  // 打开标准规则目录（data/rules/，用户编辑 templateN.json）
-            commands::open_snapshot_dir, // 打开存档 XML 快照所在目录（查看位置）
+            commands::open_snapshot_dir, // 打开传入 XML 所在目录（两行 config.xml 共用的「打开文件」按钮）
             commands::preview_profile, // 预览指定存档（下拉浏览展示，不切换当前档）
             commands::read_rule_file,  // 读取标准规则文件内容（规则编辑对话框）
             commands::save_rule_file,  // 保存标准规则文件（先校验 schema 再原子写回）
@@ -467,7 +467,7 @@ pub fn run() {
             commands::restore_single_face, // 单人还原：把该行恢复成上一次写档前的快照内容（「还原替换」）
             commands::reset_single_face, // 单人重掷：按标准规则给该球员重新抽图（「重掷替换」按钮）
             commands::read_image,      // 读取图片字节（前端转 blob 显示）
-            commands::resolve_avatar,  // 解析名单「头像」列原文为包内图片路径
+            commands::resolve_avatar,  // 解析名单「头像」列原文为包内图片路径（无前端调用点；界面走 query_avatars）
             commands::query_logs,      // 分页查询日志
             commands::get_image_ai_state, // 读取 AI 配置快照（服务商/模板/设置，前端初始化）
             commands::render_prompt,   // 渲染模板文本（{{变量|默认值}} 占位，缺省取默认值）

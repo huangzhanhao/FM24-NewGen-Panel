@@ -496,7 +496,8 @@ pub struct ImageScanResult {
 
 // 「扫描RTF」返回摘要复用 rtf_scanner::RosterSummary（与替换路径同一口径），命令层不再另建类型。
 
-/// 校验头像包目录，返回缺失的种族子目录名（前端确认后批量创建）。不访问全局状态，无需 State。
+/// 校验头像包目录，返回缺失的种族子目录名（按标准二的 14 目录对照）。不访问全局状态，无需 State。
+/// 前端已无调用点（完整性检查统一走 `check_integrity`），保留给测试与内部复用。
 #[tauri::command]
 pub fn validate_image_dirs(img_dir: String) -> Vec<String> {
     // 目录下已有的子目录名收集成集合，再对照标准 14 个目录筛出缺失项。
@@ -1893,9 +1894,10 @@ pub fn query_players_by_uids(state: State<'_, AppState>, uids: Vec<String>) -> V
     state.rtf_cache.lock().unwrap().iter().filter(|r| want.contains(r.uid.as_str())).cloned().collect()
 }
 
-/// 名单预览「头像」列预览：把列原文解析成当前头像包内的实际图片路径（找不到返回 null）。
+/// 把名单「头像」列原文解析成当前头像包内的实际图片路径（找不到返回 null）。
 /// 先走确定性路径探测（xml_parser::resolve_avatar_path）；裸词干在包根没命中时，
 /// 再借「扫描头像」的递归索引在全部子/孙目录里找同名图（缓存缺失/切组则不做递归，避免现场扫盘卡顿）。
+/// 前端已无调用点（名单头像列统一走 `query_avatars` 批量取），保留给内部复用。
 #[tauri::command]
 pub fn resolve_avatar(state: State<'_, AppState>, avatar: String) -> Result<Option<String>, String> {
     let avatar = avatar.trim();
@@ -2039,7 +2041,7 @@ pub fn query_snapshot_images(img_dir: String, rel_paths: Vec<String>) -> Vec<Opt
     rel_paths.iter().map(|p| xml_parser::resolve_avatar_path(root, p)).collect()
 }
 
-/// 打开存档 XML 快照所在目录（「查看位置」按钮）；路径由前端传当前展示档的快照全路径（浏览态自洽）。
+/// 打开传入 XML 所在目录（「打开文件」按钮，两行 config.xml 共用）；路径由前端传该行路径（浏览态自洽）。
 #[tauri::command]
 pub fn open_snapshot_dir(path: String) -> Result<(), String> {
     let xml = PathBuf::from(path);

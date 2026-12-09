@@ -729,6 +729,13 @@ input.invalid:focus {
   display: flex; flex-direction: column; padding: var(--sp-6);
   box-shadow: var(--shadow-pop); animation: pop-in var(--dur-slow) var(--ease-out);
 }
+/* 窄弹窗：只需几行内容的确认类弹窗（AI 工作台「保存并替换」落点确认、单人替换的选图确认）
+   覆写上面固定的高宽，高度随内容；其余 modal 原语照用 */
+.modal.narrow {
+  width: min(560px, 92vw);
+  height: auto;
+  max-height: 86vh;
+}
 .modal-title {
   display: flex; justify-content: space-between; align-items: center; gap: var(--sp-4); margin-bottom: var(--sp-5);
 }

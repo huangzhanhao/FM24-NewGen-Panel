@@ -330,12 +330,7 @@
 {/if}
 
 <style>
-  /* 落点弹窗只需一行输入：覆写全局 .modal 的固定高宽，其余 modal 原语照用 */
-  .modal.narrow {
-    width: min(560px, 92vw);
-    height: auto;
-    max-height: 86vh;
-  }
+  /* 落点弹窗的窄尺寸由 app.css 的 .modal.narrow 给（与单人替换的选图确认共用），本组件只写自己的排版 */
   .path-line {
     margin: 0 0 var(--sp-3);
     font-size: var(--fs-sm);

@@ -37,8 +37,6 @@ export const api = {
   setCurrentGroup: (imgDir: string) => invoke<AppSnapshot>('set_current_group', { imgDir }),
   // 移除指定头像包组记录，返回删除后的状态快照。
   deleteGroup: (imgDir: string) => invoke<AppSnapshot>('delete_group', { imgDir }),
-  // 校验头像包目录结构，返回识别结果或错误说明列表，供前端提前提示用户。
-  validateImageDirs: (imgDir: string) => invoke<string[]>('validate_image_dirs', { imgDir }),
   // 检查完整性：识别三套头像包标准并给出可补全的缺失目录（「检查完整性」按钮用）。
   checkIntegrity: (imgDir: string) => invoke<IntegrityResult>('check_integrity', { imgDir }),
   // 扫描头像：建图片索引缓存（供替换复用），结果写入后端日志。
@@ -55,7 +53,7 @@ export const api = {
   openRulesDir: () => invoke<void>('open_rules_dir'),
   // 预览指定存档（下拉浏览展示，不切换后端当前档/激活状态）。
   previewProfile: (name: string) => invoke<AppSnapshot>('preview_profile', { name }),
-  // 用资源管理器打开当前展示档的存档 XML 快照所在目录（查看位置）。
+  // 用资源管理器打开该 XML 所在目录（两行 config.xml 共用的「打开文件」按钮）。
   openSnapshotDir: (path: string) => invoke<void>('open_snapshot_dir', { path }),
   // 读取快照：解析当前展示档的存档 XML 快照并缓存（「读取快照」按钮 → 快照预览的数据源）。
   readSnapshot: (xmlPath: string) => invoke<SnapshotInfo>('read_snapshot', { xmlPath }),
@@ -162,8 +160,6 @@ export const api = {
     }),
   // readImage 返回 ArrayBuffer（二进制图片字节），前端再转成 blob URL 显示。
   readImage: (path: string) => invoke<ArrayBuffer>('read_image', { path }),
-  // resolveAvatar：把名单「头像」列原文解析成当前头像包内的图片绝对路径（找不到为 null）。
-  resolveAvatar: (avatar: string) => invoke<string | null>('resolve_avatar', { avatar }),
   // 分页查询后端日志（按 level 过滤 + only 只看该级别，offset/limit 翻页）。
   queryLogs: (level: string, only: boolean, offset: number, limit: number) => invoke<PageResult<LogLine>>('query_logs', { level, only, offset, limit }),
   // 取 AI 生图全量配置（Provider 列表、提示词模板、密钥状态等），AI 设置页数据源。

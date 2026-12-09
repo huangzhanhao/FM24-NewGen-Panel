@@ -809,10 +809,26 @@ const zhCN = {
     resetOk: (uid: string) => `已重掷 UID ${uid} 的头像（按规则重新抽图）`,
     imageDialogTitle: "选择图片文件",
     imageFilterName: "图片",
-    missingInput: "请先搜索并选中一名球员，再从头像包里选择一张图片",
     replacedOk: (uid: string) => `已替换 UID ${uid} 的头像`,
     mappingNotFound: (uid: string) =>
       `config.xml 中未找到 UID ${uid} 的现有映射，未做修改`,
+    /** 选图后的二次确认弹窗：并排对照当前头像与所选新图，点「确认替换」才写档 */
+    confirmTitle: "确认替换头像",
+    /** 点名替换对象；名单里没有姓名时 name 退回 UID，此时不再重复显示 UID */
+    confirmTarget: (name: string, uid: string) =>
+      name === uid
+        ? `将把 UID ${uid} 的头像替换为所选图片`
+        : `将把 ${name}（UID ${uid}）的头像替换为所选图片`,
+    currentFace: "当前头像",
+    newFace: "新头像",
+    /** 只对这一次写入生效的备份开关（初值跟随替换台的总开关） */
+    confirmBackup: "写入前备份 config.xml",
+    confirmCancel: "取消",
+    confirmBtn: "确认替换",
+    confirmBusy: "替换中…",
+    /** 所选文件读得出字节但显示不了（损坏 / 不是图片）：不进确认，直接报错 */
+    pickedUnreadable: (path: string) =>
+      `无法显示所选图片（文件可能已损坏或不是图片）：${path}`,
   },
 
   /** 快照预览（SnapshotPreview）：展示「读取快照」解析出的存档快照映射。分页器与名单预览共用（TablePager，文案取 t.table.*） */
@@ -1846,10 +1862,26 @@ const zhTW: Dict = {
     resetOk: (uid: string) => `已重擲 UID ${uid} 的頭像（按規則重新抽圖）`,
     imageDialogTitle: "選擇圖片檔案",
     imageFilterName: "圖片",
-    missingInput: "請先搜尋並選中一名球員，再從頭像包裡選擇一張圖片",
     replacedOk: (uid: string) => `已替換 UID ${uid} 的頭像`,
     mappingNotFound: (uid: string) =>
       `config.xml 中未找到 UID ${uid} 的現有對映，未做修改`,
+    /** 选图后的二次确认弹窗：并排对照当前头像与所选新图，点「確認替換」才写档 */
+    confirmTitle: "確認替換頭像",
+    /** 点名替换对象；名单里没有姓名时 name 退回 UID，此时不再重复显示 UID */
+    confirmTarget: (name: string, uid: string) =>
+      name === uid
+        ? `將把 UID ${uid} 的頭像替換為所選圖片`
+        : `將把 ${name}（UID ${uid}）的頭像替換為所選圖片`,
+    currentFace: "當前頭像",
+    newFace: "新頭像",
+    /** 只对这一次写入生效的备份开关（初值跟随替换台的总开关） */
+    confirmBackup: "寫入前備份 config.xml",
+    confirmCancel: "取消",
+    confirmBtn: "確認替換",
+    confirmBusy: "替換中…",
+    /** 所选文件读得出字节但显示不了（损坏 / 不是图片）：不进确认，直接报错 */
+    pickedUnreadable: (path: string) =>
+      `無法顯示所選圖片（檔案可能已損壞或不是圖片）：${path}`,
   },
 
   /** 快照预览（SnapshotPreview）：展示「读取快照」解析出的存档快照映射。分页器与名单预览共用（TablePager，文案取 t.table.*） */
@@ -2921,10 +2953,26 @@ const en: Dict = {
       `Re-rolled the avatar for UID ${uid} (redrawn per the rules)`,
     imageDialogTitle: "Select image file",
     imageFilterName: "Images",
-    missingInput: "Search and select a player first, then pick an image from the face pack",
     replacedOk: (uid: string) => `Replaced the avatar for UID ${uid}`,
     mappingNotFound: (uid: string) =>
       `No existing mapping for UID ${uid} in config.xml; nothing changed`,
+    /** Confirmation shown after picking an image: current and new avatar side by side; nothing is written until "Replace" */
+    confirmTitle: "Confirm avatar replacement",
+    /** Names the target; name falls back to the UID when the roster has no name, and the UID is then not repeated */
+    confirmTarget: (name: string, uid: string) =>
+      name === uid
+        ? `Replace the avatar of UID ${uid} with the selected image?`
+        : `Replace ${name}'s avatar (UID ${uid}) with the selected image?`,
+    currentFace: "Current avatar",
+    newFace: "New avatar",
+    /** Backup switch scoped to this one write (initial value follows the workbench switch) */
+    confirmBackup: "Back up config.xml before writing",
+    confirmCancel: "Cancel",
+    confirmBtn: "Replace",
+    confirmBusy: "Replacing…",
+    /** The picked file has bytes but cannot be shown (corrupted / not an image): fail before any confirmation */
+    pickedUnreadable: (path: string) =>
+      `The selected image cannot be displayed (the file may be corrupted or not an image): ${path}`,
   },
 
   /** 快照预览（SnapshotPreview）：展示「读取快照」解析出的存档快照映射。分页器与名单预览共用（TablePager，文案取 t.table.*） */

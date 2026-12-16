@@ -420,12 +420,18 @@ pub fn set_current_group(state: State<'_, AppState>, img_dir: String) -> Result<
 }
 
 /// 删除组（同时删掉其快照）。
+/// `expect_group` = 用户确认删除时界面上的当前组：写锁内比对，防止确认后切组导致删错目标。
 #[tauri::command]
-pub fn delete_group(state: State<'_, AppState>, img_dir: String) -> Result<AppSnapshot, String> {
+pub fn delete_group(
+    state: State<'_, AppState>,
+    img_dir: String,
+    expect_group: Option<String>,
+) -> Result<AppSnapshot, String> {
     // 删组会删快照目录：与正在写 config.xml/快照的替换互斥。
     let Some(guard) = RunningGuard::acquire(&state.running) else {
         return Err(BUSY_WRITING.into());
     };
+    ensure_write_scope(&state, None, expect_group.as_deref())?;
     let mut pm = state.pm.lock().unwrap();
     let before = cache_scope(&pm); // 删当前组会使当前组回退到剩下的组 → 作用域变化
     if !pm.delete_group(&img_dir)? {
@@ -498,6 +504,7 @@ pub struct ImageScanResult {
 
 /// 校验头像包目录，返回缺失的种族子目录名（按标准二的 14 目录对照）。不访问全局状态，无需 State。
 /// 前端已无调用点（完整性检查统一走 `check_integrity`），保留给测试与内部复用。
+#[allow(dead_code)] // 已从 invoke_handler 摘除，仅保留函数供测试/内部复用
 #[tauri::command]
 pub fn validate_image_dirs(img_dir: String) -> Vec<String> {
     // 目录下已有的子目录名收集成集合，再对照标准 14 个目录筛出缺失项。
@@ -1709,8 +1716,10 @@ pub fn reset_single_face(
 
 /// 单人预览：按优先级拼出 ① 映射缓存 → ② 本档本组快照（缓存命中同路径免整表解析）→ ③ 包内实际图片 → ④ 名单资料。
 /// 读快照而非 live config.xml：替换判据同源，避免拿别档的映射显示本档抽图结果；快照不存在则保持 None。
+/// 【为什么是 async】缓存未命中时要整表解析快照（大档 1 s 以上）。同步命令在主线程执行，
+/// 会把窗口重绘与进度事件一起按住（见「改后端的检查清单」的同步命令禁令），故放到异步线程执行。
 #[tauri::command]
-pub fn preview_player(state: State<'_, AppState>, uid: String) -> Result<PlayerPreview, String> {
+pub async fn preview_player(state: State<'_, AppState>, uid: String) -> Result<PlayerPreview, String> {
     let uid = uid.trim().to_string();
     // UID 可能带 r- 也可能不带，两种形态都试。
     let variants = xml_parser::with_newgen_prefix_variants(&uid);
@@ -1832,6 +1841,7 @@ pub async fn query_avatars(
 /// 名单预览取全量（解析一次进 rtf_cache）；分页/筛选/排序都在前端做。
 /// 【回归基准】前端改走分块聚合（query_players_chunk）后本命令保留：比对缓存条数、
 /// 验证分块完整性的基准与单测入口，不再由前端调用。
+#[allow(dead_code)] // 已从 invoke_handler 摘除，仅保留函数供测试/内部复用
 #[tauri::command]
 pub fn query_players(state: State<'_, AppState>) -> Vec<PlayerRecord> {
     state.rtf_cache.lock().unwrap().as_ref().clone()
@@ -1898,6 +1908,7 @@ pub fn query_players_by_uids(state: State<'_, AppState>, uids: Vec<String>) -> V
 /// 先走确定性路径探测（xml_parser::resolve_avatar_path）；裸词干在包根没命中时，
 /// 再借「扫描头像」的递归索引在全部子/孙目录里找同名图（缓存缺失/切组则不做递归，避免现场扫盘卡顿）。
 /// 前端已无调用点（名单头像列统一走 `query_avatars` 批量取），保留给内部复用。
+#[allow(dead_code)] // 已从 invoke_handler 摘除，仅保留函数供测试/内部复用
 #[tauri::command]
 pub fn resolve_avatar(state: State<'_, AppState>, avatar: String) -> Result<Option<String>, String> {
     let avatar = avatar.trim();

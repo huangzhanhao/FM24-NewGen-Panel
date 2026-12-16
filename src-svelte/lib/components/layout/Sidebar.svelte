@@ -219,7 +219,9 @@
     if (!ok) return;
     invalidatePreview(); // 删组：在途预览结果作废
     try {
-      await applySnapshot(await api.deleteGroup(imgDir));
+      await applySnapshot(
+        await api.deleteGroup(imgDir, appStore.snapshot?.currentGroup ?? undefined),
+      );
     } catch (e) {
       await showError(e);
     }

@@ -35,8 +35,9 @@ export const api = {
   setCurrentFm: (path: string) => invoke<AppSnapshot>('set_current_fm', { path }),
   // 参数写 imgDir（驼峰），对应 Rust 端 img_dir（蛇形），Tauri 自动映射。
   setCurrentGroup: (imgDir: string) => invoke<AppSnapshot>('set_current_group', { imgDir }),
-  // 移除指定头像包组记录，返回删除后的状态快照。
-  deleteGroup: (imgDir: string) => invoke<AppSnapshot>('delete_group', { imgDir }),
+  // 移除指定头像包组记录，返回删除后的状态快照；expectGroup = 确认时界面上的当前组，后端锁内比对。
+  deleteGroup: (imgDir: string, expectGroup?: string) =>
+    invoke<AppSnapshot>('delete_group', { imgDir, expectGroup: expectGroup ?? null }),
   // 检查完整性：识别三套头像包标准并给出可补全的缺失目录（「检查完整性」按钮用）。
   checkIntegrity: (imgDir: string) => invoke<IntegrityResult>('check_integrity', { imgDir }),
   // 扫描头像：建图片索引缓存（供替换复用），结果写入后端日志。

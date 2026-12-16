@@ -437,7 +437,6 @@ pub fn run() {
             commands::set_current_fm,         // 设置当前组的 FM 存档（不清名单缓存）
             commands::set_current_group,      // 切换当前头像包（组）
             commands::delete_group,           // 删除组
-            commands::validate_image_dirs,    // 校验 14 个种族目录是否齐全（仅测试与内部复用，前端不再调用）
             commands::check_integrity, // 检查完整性：识别头像包标准（图片直铺 / 标准二 14 目录 / 标准三 126 目录）并给出缺失目录
             commands::create_missing_dirs, // 批量创建缺失目录
             commands::scan_images,     // 扫描头像：建图片索引缓存（供替换复用），结果写日志
@@ -455,7 +454,6 @@ pub fn run() {
             commands::preflight_replace, // 发起前预检：本次会不会清空本档既有映射（需要就先弹确认）
             commands::start_replace,   // 启动批量替换（后台线程）
             commands::cancel_replace,  // 请求取消正在进行的替换
-            commands::query_players,   // 名单预览取全量（回归基准，前端不再调用）
             commands::query_players_chunk, // 名单预览分块取数（前端聚合，逐块校验 total）
             commands::query_players_by_uids, // 按 uid 批量取球员记录（队列坞条目行身份信息）
             commands::read_snapshot,   // 读取快照：解析存档 XML 快照并缓存（快照预览数据源）
@@ -467,7 +465,6 @@ pub fn run() {
             commands::restore_single_face, // 单人还原：把该行恢复成上一次写档前的快照内容（「还原替换」）
             commands::reset_single_face, // 单人重掷：按标准规则给该球员重新抽图（「重掷替换」按钮）
             commands::read_image,      // 读取图片字节（前端转 blob 显示）
-            commands::resolve_avatar,  // 解析名单「头像」列原文为包内图片路径（无前端调用点；界面走 query_avatars）
             commands::query_logs,      // 分页查询日志
             commands::get_image_ai_state, // 读取 AI 配置快照（服务商/模板/设置，前端初始化）
             commands::render_prompt,   // 渲染模板文本（{{变量|默认值}} 占位，缺省取默认值）

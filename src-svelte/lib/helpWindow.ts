@@ -19,6 +19,9 @@ function inTauri(): boolean {
   return "__TAURI_INTERNALS__" in window;
 }
 
+/** 建窗在途的 promise；null = 没有在建。用于并发点击互斥（见 openHelpWindow）。 */
+let opening: Promise<void> | null = null;
+
 /**
  * 打开帮助窗口。
  * - 已存在：提到前台并切到指定页签（不重建，保留用户当前滚动位置）；
@@ -31,6 +34,22 @@ export async function openHelpWindow(tab: HelpTab): Promise<void> {
     return;
   }
 
+  // 并发互斥：两次点击（双击教程条目、连点帮助按钮）若各自走一遍 getByLabel，
+  // 都会拿到 null 然后各自 new 一个同 label 的窗口，第二个由 Tauri 报错。
+  // 后到的请求等第一次落定后重走一遍——此时窗口必然已存在，走「聚焦 + 切页签」而非重建。
+  if (opening) {
+    await opening.catch(() => {}); // 第一次失败也要继续：重走一遍会把真实错误再抛给调用方
+    return openHelpWindow(tab);
+  }
+  // 同步赋值（reuseOrCreate 在首个 await 前先返回 promise）：并发调用下一拍就能看到它
+  opening = reuseOrCreate(tab).finally(() => {
+    opening = null;
+  });
+  return opening;
+}
+
+/** 复用或新建帮助窗口：只由 openHelpWindow 调用一次（并发由 opening 挡住）。 */
+async function reuseOrCreate(tab: HelpTab): Promise<void> {
   const existing = await WebviewWindow.getByLabel(LABEL);
   if (existing) {
     await existing.setFocus();
@@ -49,7 +68,6 @@ export async function openHelpWindow(tab: HelpTab): Promise<void> {
     center: true,
   });
   // 等窗口真正建好再返回：串行点击时紧接着 getByLabel 能命中，不会连开两个。
-  // 并发点击仍可能重复创建（同 label 的第二个由 Tauri 报错），这里不做 opening 互斥。
   // 创建失败必须 reject：否则调用方以为窗口已打开，用户看到的是「点了没反应」。
   await new Promise<void>((resolve, reject) => {
     win.once("tauri://created", () => resolve());

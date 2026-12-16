@@ -59,12 +59,12 @@
       ]
     }
   ],
-  "_comment": "dashscope（阿里云百炼）、volcano（火山方舟豆包 Seedream）、siliconflow（硅基流动）、modelscope（魔搭）、comfyui（本地）五个服务商及模型目录由 Rust 代码内置（image_ai_providers/ 下对应文件），不在本文件维护。本文件只保留 OpenAI 与商汤 SenseNova：两家都是 OpenAI 图像协议，零适配器代码，仅靠 baseUrl + 模型行接入。",
+  "_comment": "dashscope（阿里云百炼）、volcano（火山方舟豆包 Seedream）、siliconflow（硅基流动）、modelscope（魔搭）、comfyui（本地）五个服务商及模型目录由 Rust 代码内置（image_ai_providers/ 下对应文件），不在本文件维护。本文件只保留 OpenAI 与商汤 SenseNova：两家都是 OpenAI 图像协议，零适配器代码，仅靠 baseUrl + 模型行接入。settings.concurrency 仅随文件读写保留、不参与调度：实际队列并发固定为 commands::QUEUE_CONCURRENCY = 1（提交即计费，多线并行会翻倍账单），出厂值因此也写 1。",
   "settings": {
     "defaultProviderId": "openai",
     "historyLimit": 20,
     "galleryRecordLimit": 100,
-    "concurrency": 2,
+    "concurrency": 1,
     "namingPattern": "{uid}_{index}"
   }
 }

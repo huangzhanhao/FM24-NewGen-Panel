@@ -138,8 +138,14 @@
     notice = "";
   }
 
-  /** 移除一个「只有码」的条目：码退出码全集后不再被当作合法国籍值 */
-  function removeCode(code: string) {
+  /** 移除一个「只有码」的条目：码退出码全集后不再被当作合法国籍值。
+   *  删除会让依赖该码的旧名单解析受影响，所以先弹一次确认（与其它不可逆操作同款）。 */
+  async function removeCode(code: string) {
+    const ok = await ask(t.nationalityEditor.removeCodeConfirm(code), {
+      title: t.nationalityEditor.removeCodeTitle,
+      kind: "warning",
+    });
+    if (!ok) return;
     doc.codes = doc.codes.filter((c) => c !== code);
     status = "";
     notice = "";
@@ -296,7 +302,7 @@
                 {code}
                 <button
                   class="icon-btn xs pill-x"
-                  onclick={() => removeCode(code)}
+                  onclick={() => void removeCode(code)}
                   use:tip={t.nationalityEditor.removeCodeHint}
                   aria-label={t.nationalityEditor.removeCodeHint}
                 >

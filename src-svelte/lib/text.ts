@@ -1060,6 +1060,9 @@ const zhCN = {
     incomplete: "请填写三字码（全称可留空）",
     bareLabel: (n: number) => `仅有码（暂无全称）${n} 个`,
     removeCodeHint: "移除该码：码退出码全集后不再算合法国籍值",
+    removeCodeTitle: "移除国籍码",
+    removeCodeConfirm: (code: string) =>
+      `移除「${code}」这个只有码的条目？\n移除后该码不再被视为合法国籍值，依赖该码的旧名单解析会受影响。`,
     noMatch: "没有匹配的映射",
     deleteBtn: "删除",
     deleteHint: "删除这条映射（点保存后生效）",
@@ -2112,6 +2115,9 @@ const zhTW: Dict = {
     incomplete: "請填寫三字碼（全稱可留空）",
     bareLabel: (n: number) => `僅有碼（暫無全稱）${n} 個`,
     removeCodeHint: "移除該碼：碼退出碼全集後不再算合法國籍值",
+    removeCodeTitle: "移除國籍碼",
+    removeCodeConfirm: (code: string) =>
+      `移除「${code}」這個僅有碼的條目？\n移除後該碼不再視為合法國籍值，依賴該碼的舊名單解析會受影響。`,
     noMatch: "沒有符合的映射",
     deleteBtn: "刪除",
     deleteHint: "刪除這條映射（點儲存後生效）",
@@ -3209,6 +3215,9 @@ const en: Dict = {
     incomplete: "Fill in the code (the name may be left empty)",
     bareLabel: (n: number) => `Codes without names: ${n}`,
     removeCodeHint: "Remove this code: it will no longer count as a valid nationality value",
+    removeCodeTitle: "Remove nationality code",
+    removeCodeConfirm: (code: string) =>
+      `Remove the code-only entry "${code}"?\nAfter removal this code is no longer treated as a valid nationality value, so old rosters that use it are affected.`,
     noMatch: "No matching mappings",
     deleteBtn: "Delete",
     deleteHint: "Delete this mapping (takes effect after saving)",

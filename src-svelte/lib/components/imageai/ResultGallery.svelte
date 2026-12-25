@@ -75,7 +75,8 @@
     const name = img.name || imageaiStore.sourcePlayer?.name || "";
     if (!uid) return;
     try {
-      const p = await previewSaveTarget(uid);
+      // 带上这张图的 id：后端按画廊记录回查本次生成发色码，预览默认落点与实际保存一致。
+      const p = await previewSaveTarget(uid, img.id);
       saveTarget = {
         imgId: img.id,
         uid,
@@ -193,7 +194,12 @@
             {#if img.seed}<span>{t.gen.metaSeed(img.seed)}</span>{/if}
           </div>
           <div class="actions">
-            <button class="btn sm" onclick={() => saveGeneratedImageAs(img.id, img.path)} use:tip={t.gen.save}>
+            <button
+              class="btn sm"
+              onclick={() =>
+                saveGeneratedImageAs(img.id, img.path, img.uid ?? imageaiStore.sourcePlayer?.uid ?? null)}
+              use:tip={t.gen.save}
+            >
               <Icon name="download" class="ic" />
               {t.gen.save}
             </button>

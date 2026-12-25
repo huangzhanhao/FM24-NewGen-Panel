@@ -373,7 +373,26 @@ const zhCN = {
       useForGen: "AI作图",
       selected: "已是数据源",
     },
-    // 结果卡「保存并替换」：生成图写入 <头像包>/_generated/<池>/ 并走单人换脸链路
+    // 生成图保存位置（AI 工作台设置）：正式四段目录（抽图池）或另存到别处（_generated / 自定义目录）
+    savePath: {
+      title: "生成图保存位置",
+      aria: "生成图保存位置",
+      formal: "正式四段目录",
+      elsewhere: "另存到别处",
+      formalHint:
+        "写入 头像包/<种族码>/<肤色码>/<发长码>/<发色码>/（抽图池）；四码不全或非标准四包时回落到 头像包/_generated/。",
+      generatedHint:
+        "默认写入 头像包/_generated/<池或四码>/，与当前行为一致；不会进入正式抽图池。",
+      customHint:
+        "写入所选目录下的 <池或四码>/；目录不存在会自动创建，同名文件自动加序号不覆盖。",
+      dirLabel: "保存目录",
+      dirPlaceholder: "留空 = 头像包内 _generated",
+      chooseDir: "选择目录",
+      chooseDirTitle: "选择生成图保存目录",
+      clearDir: "恢复默认",
+      clearDirTitle: "清除自定义目录，回到头像包内 _generated",
+    },
+    // 结果卡「保存并替换」：生成图写入所选落点并走单人换脸链路
     saveReplace: {
       btn: "保存并替换",
       needPlayer:
@@ -382,7 +401,7 @@ const zhCN = {
       // 落点弹窗里显式点名保存对象：图可能有自己的球员（队列产出/旧图），不一定是工作台当前数据源
       target: (name: string) => `保存为 ${name} 的头像`,
       pathHint:
-        "路径相对于 _generated 目录，可用 / 分多级；文件名已按命名模板避让，同名会自动加序号。",
+        "路径相对于上方基目录，可用 / 分多级；文件名已按命名模板避让，同名会自动加序号。",
       cancelBtn: "取消",
       // 落点弹窗的作用域回显：写入目标必须可见（档/组/UID），并与提交一起送后端比对
       profileLabel: "存档",
@@ -391,7 +410,7 @@ const zhCN = {
       scopeMismatch: "目标作用域已变化，本次写入已被拒绝；请重新打开保存弹窗确认落点。",
       ok: (name: string) => `已保存并替换 ${name} 的头像`,
       notMapped: (name: string) =>
-        `图片已保存到 _generated 下的目标目录，但没能写入映射：当前头像包的 config.xml 缺失或结构异常。请检查头像包后重试。`,
+        `图片已保存到目标目录，但没能写入映射：当前头像包的 config.xml 缺失或结构异常，或落点不在头像包内。请检查头像包后重试。`,
       needSource: "请先选择数据源球员（名单预览行尾「去抽图」）",
     },
     // 服务商设置：Key 跟着服务商走，这里是唯一编辑入口（工作台只显示状态）
@@ -1434,7 +1453,26 @@ const zhTW: Dict = {
       useForGen: "AI作圖",
       selected: "已是資料來源",
     },
-    // 结果卡「保存并替换」：生成图写入 <头像包>/_generated/<池>/ 并走单人换脸链路
+    // 生成圖儲存位置（AI 工作台設定）：正式四段目錄（抽圖池）或另存到別處（_generated / 自訂目錄）
+    savePath: {
+      title: "生成圖儲存位置",
+      aria: "生成圖儲存位置",
+      formal: "正式四段目錄",
+      elsewhere: "另存到別處",
+      formalHint:
+        "寫入 頭像包/<種族碼>/<膚色碼>/<髮長碼>/<髮色碼>/（抽圖池）；四碼不全或非標準四包時回落到 頭像包/_generated/。",
+      generatedHint:
+        "預設寫入 頭像包/_generated/<池或四碼>/，與目前行為一致；不會進入正式抽圖池。",
+      customHint:
+        "寫入所選目錄下的 <池或四碼>/；目錄不存在會自動建立，同名檔案自動加序號不覆蓋。",
+      dirLabel: "儲存目錄",
+      dirPlaceholder: "留空 = 頭像包內 _generated",
+      chooseDir: "選擇目錄",
+      chooseDirTitle: "選擇生成圖儲存目錄",
+      clearDir: "恢復預設",
+      clearDirTitle: "清除自訂目錄，回到頭像包內 _generated",
+    },
+    // 結果卡「儲存並替換」：生成圖寫入所選落點並走單人換臉鏈路
     saveReplace: {
       btn: "儲存並替換",
       needPlayer:
@@ -1443,7 +1481,7 @@ const zhTW: Dict = {
       // 落點彈窗裡顯式點名儲存對象：圖可能有自己的球員（佇列產出/舊圖），不一定是工作台目前資料來源
       target: (name: string) => `儲存為 ${name} 的頭像`,
       pathHint:
-        "路徑相對於 _generated 目錄，可用 / 分多級；檔名已按命名模板避讓，同名會自動加序號。",
+        "路徑相對於上方基底目錄，可用 / 分多級；檔名已按命名模板避讓，同名會自動加序號。",
       cancelBtn: "取消",
       profileLabel: "存檔",
       groupLabel: "頭像包",
@@ -1451,7 +1489,7 @@ const zhTW: Dict = {
       scopeMismatch: "目標作用域已變更，本次寫入已被拒絕；請重新開啟儲存彈窗確認落點。",
       ok: (name: string) => `已儲存並替換 ${name} 的頭像`,
       notMapped: (name: string) =>
-        `圖片已儲存到 _generated 下的目標目錄，但沒能寫入對映：當前頭像包的 config.xml 缺失或結構異常。請檢查頭像包後重試。`,
+        `圖片已儲存到目標目錄，但沒能寫入對映：當前頭像包的 config.xml 缺失或結構異常，或落點不在頭像包內。請檢查頭像包後重試。`,
       needSource: "請先選擇資料來源球員（名單預覽行尾「去抽圖」）",
     },
     // 服務商設定：Key 跟著服務商走，這裡是唯一編輯入口（工作台只顯示狀態）
@@ -2516,7 +2554,27 @@ const en: Dict = {
       useForGen: "AI image",
       selected: "Already the source",
     },
-    // 结果卡「保存并替换」：生成图写入 <头像包>/_generated/<池>/ 并走单人换脸链路
+    // Generated image save location (AI workbench setting): formal four-code folders (draw pool)
+    // or elsewhere (_generated / custom folder).
+    savePath: {
+      title: "Generated image save location",
+      aria: "Generated image save location",
+      formal: "Formal four-code folders",
+      elsewhere: "Save elsewhere",
+      formalHint:
+        "Write to <pack>/<ethnicity>/<skin>/<hair length>/<hair color>/ (the draw pool). Falls back to <pack>/_generated/ when codes are incomplete or the pack is not Standard 4.",
+      generatedHint:
+        "Writes to <pack>/_generated/<pool or four codes>/ by default, matching the current behavior; stays out of the formal draw pool.",
+      customHint:
+        "Writes under <pool or four codes>/ inside the chosen folder; missing folders are created and name collisions get a numeric suffix.",
+      dirLabel: "Save folder",
+      dirPlaceholder: "Empty = _generated inside the facepack",
+      chooseDir: "Choose folder",
+      chooseDirTitle: "Choose generated image save folder",
+      clearDir: "Reset",
+      clearDirTitle: "Clear the custom folder and use _generated inside the facepack",
+    },
+    // 结果卡「保存并替换」：生成图写入所选落点并走单人换脸链路
     saveReplace: {
       btn: "Save & replace",
       needPlayer:
@@ -2526,7 +2584,7 @@ const en: Dict = {
       // image), not necessarily the workbench's current source player.
       target: (name: string) => `Save as ${name}'s avatar`,
       pathHint:
-        "Path is relative to the _generated folder; use / for nested pools. The file name is de-duplicated automatically.",
+        "Path is relative to the base folder shown above; use / for nested folders. The file name is de-duplicated automatically.",
       cancelBtn: "Cancel",
       profileLabel: "Profile",
       groupLabel: "Facepack",
@@ -2535,7 +2593,7 @@ const en: Dict = {
         "The target scope changed, so this write was rejected. Reopen the save dialog to reconfirm the target.",
       ok: (name: string) => `Saved and replaced ${name}'s avatar`,
       notMapped: (name: string) =>
-        `The image was saved under _generated, but the mapping could not be written: the current facepack's config.xml is missing or malformed. Check the facepack and retry.`,
+        `The image was saved to the target folder, but the mapping could not be written: the current facepack's config.xml is missing or malformed, or the target is outside the facepack. Check the facepack and retry.`,
       needSource:
         'Select a source player first ("Generate" at the end of a roster preview row)',
     },

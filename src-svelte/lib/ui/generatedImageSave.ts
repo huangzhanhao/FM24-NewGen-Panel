@@ -17,11 +17,31 @@ export function imageExt(path?: string | null): string {
   return (/\.([a-z0-9]+)$/i.exec(path ?? "")?.[1] ?? "png").toLowerCase();
 }
 
-/** 打开另存为对话框（默认用图片真实扩展名）并把生成图写入目标；用户取消返回 false，失败弹窗。 */
-export async function saveGeneratedImageAs(imgId: string, path?: string | null): Promise<boolean> {
+/** 另存为对话框的默认路径：有归属球员时按当前保存位置设置取落点（与保存并替换/预览同一口径），
+ *  取不到（无球员/无当前组/后端失败）才退回仅文件名的旧默认。扩展名仍用图片真实后缀，另存不转码。 */
+async function defaultSavePath(imgId: string, ext: string, uid?: string | null): Promise<string> {
+  const fallback = `${imgId}.${ext}`;
+  if (!uid) return fallback;
+  try {
+    const p = await api.previewSaveTarget(uid, imgId);
+    if (!p.base || !p.rel) return fallback;
+    const rel = p.rel.replace(/\.png$/i, `.${ext}`);
+    return `${p.base}/${rel}`;
+  } catch {
+    return fallback;
+  }
+}
+
+/** 打开另存为对话框（默认用图片真实扩展名）并把生成图写入目标；用户取消返回 false，失败弹窗。
+ *  `uid` 可选：传了就让默认路径跟随保存位置设置（正式四段目录 / _generated / 自定义目录）。 */
+export async function saveGeneratedImageAs(
+  imgId: string,
+  path?: string | null,
+  uid?: string | null,
+): Promise<boolean> {
   const ext = imageExt(path);
   const target = await save({
-    defaultPath: `${imgId}.${ext}`,
+    defaultPath: await defaultSavePath(imgId, ext, uid),
     filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
   });
   if (!target) return false; // 用户取消

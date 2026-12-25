@@ -65,6 +65,8 @@
     "historyLimit": 20,
     "galleryRecordLimit": 100,
     "concurrency": 1,
-    "namingPattern": "{uid}_{index}"
+    "namingPattern": "{uid}_{index}",
+    "saveMode": "generated",
+    "customSaveDir": ""
   }
 }

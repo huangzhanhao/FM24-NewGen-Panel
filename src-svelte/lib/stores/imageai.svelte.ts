@@ -12,6 +12,7 @@ import type {
   Capabilities,
   GenErrorKind,
   GenRequest,
+  GenSettings,
   GeneratedImage,
   ImageConfig,
   PromptTemplate,
@@ -20,6 +21,7 @@ import type {
   QueueStatus,
   QueueFinished,
   QueueProgress,
+  SaveMode,
   SizeRules,
 } from '../types';
 
@@ -281,6 +283,14 @@ export const imageaiStore = $state({
 
   get provider() {
     return this.config?.providers.find((p) => p.id === this.providerId) ?? null;
+  },
+  /** 生成图保存位置模式（缺省按 generated = 另存到别处，与既有行为一致）。 */
+  get saveMode(): SaveMode {
+    return this.config?.settings.saveMode ?? 'generated';
+  },
+  /** 「另存到别处」自定义目录（空串 = 头像包内 _generated）。 */
+  get customSaveDir(): string {
+    return this.config?.settings.customSaveDir ?? '';
   },
   /** 当前模型明细；无明细行但等于服务商默认模型时合成通用能力（与后端 Config::model 兜底同口径）：
    *  不限张数、高级参数一律不发。 */
@@ -557,6 +567,16 @@ export async function deleteProvider(id: string) {
   // 该 id 的 Key 已随后端配置行消失；前端标记一并清掉，避免同 id 重建后误显示「已设置」。
   imageaiStore.keysSet[id] = false;
   ensureProviderValid();
+}
+
+/** 更新生图设置（当前用于生成图保存位置：模式 + 自定义目录）并持久化到 image_ai.json。
+ *  后端返回抹掉 Key 密文的全量配置，整包替换（与 saveProvider 同口径）。 */
+export async function updateSaveSettings(
+  patch: Partial<Pick<GenSettings, 'saveMode' | 'customSaveDir'>>,
+) {
+  const cfg = imageaiStore.config;
+  if (!cfg) return;
+  imageaiStore.config = await api.saveImageSettings({ ...cfg.settings, ...patch });
 }
 
 /** providerId 悬空时回退默认服务商；服务商还在但当前模型被删掉时回退该服务商的默认模型。

@@ -210,7 +210,16 @@ export interface ProviderConfig {
 export interface GenSettings {
   defaultProviderId: string; historyLimit: number; galleryRecordLimit: number;
   concurrency: number; namingPattern: string;
+  /** 生成图保存位置模式（缺省 = 'generated'，旧配置/旧测试夹具无需补字段）：
+   *  'generated' = 另存到别处（默认 `_generated`，customSaveDir 非空时用自定义目录）；
+   *  'formal' = 标准四正式四段目录（抽图池），码不全或非标准四包时回落 `_generated`。 */
+  saveMode?: SaveMode;
+  /** 「另存到别处」的自定义目录；空串/缺省 = 头像包内 `_generated`。 */
+  customSaveDir?: string;
 }
+
+/** 生成图保存位置模式（对应 Rust image_ai::SaveMode，serde camelCase）。 */
+export type SaveMode = 'generated' | 'formal';
 
 /** 模板自带的词库（对应 Rust DetailPools）：码值转译映射 + {{hairStyle}} 等占位符的候选池。
  *  三组码值映射与身份称谓是「码→单一描述词」；词库组为空时后端逐组回落内置默认模板的同名词库。 */

@@ -40,6 +40,12 @@ vi.mock('../services/api', () => ({
       settings: { defaultProviderId: 'openai', historyLimit: 20, galleryRecordLimit: 100, concurrency: 2, namingPattern: '{uid}_{index}' },
       templates: [],
     })),
+    // 保存生图设置（生成图保存位置）：回显传入的 settings，便于断言持久化出口。
+    saveImageSettings: vi.fn(async (settings: GenSettings) => ({
+      providers: [],
+      settings,
+      templates: [],
+    })),
   },
 }));
 
@@ -118,10 +124,11 @@ import {
   toggleSelect,
   toggleSelectPage,
   unknownPlaceholders,
+  updateSaveSettings,
   validateSizeRules,
   SEED_MAX,
 } from './imageai.svelte';
-import type { GalleryItem, GenImage, ImageConfig, QueueEntry, QueueFinished } from '../types';
+import type { GalleryItem, GenImage, GenSettings, ImageConfig, QueueEntry, QueueFinished } from '../types';
 
 const cfg: ImageConfig = {
   providers: [
@@ -216,6 +223,18 @@ describe('image store', () => {
     vi.mocked(api.renderPrompt).mockRejectedValueOnce(new Error('boom'));
     await expect(applyTemplate('t1')).rejects.toThrow('boom');
     expect(imageaiStore.prompt).toBe('__FAIL__'); // 退回原文，不留残文
+  });
+
+  it('save path settings default to generated and persist via updateSaveSettings', async () => {
+    imageaiStore.config = cfg;
+    expect(imageaiStore.saveMode).toBe('generated');
+    expect(imageaiStore.customSaveDir).toBe('');
+    const nextSettings = { ...cfg.settings, saveMode: 'formal' as const, customSaveDir: 'D:/out' };
+    vi.mocked(api.saveImageSettings).mockResolvedValueOnce({ ...cfg, settings: nextSettings });
+    await updateSaveSettings({ saveMode: 'formal', customSaveDir: 'D:/out' });
+    expect(api.saveImageSettings).toHaveBeenCalledWith(nextSettings);
+    expect(imageaiStore.saveMode).toBe('formal');
+    expect(imageaiStore.customSaveDir).toBe('D:/out');
   });
 });
 

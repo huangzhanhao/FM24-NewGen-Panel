@@ -9,6 +9,7 @@
   import ProviderDialog from "./ProviderDialog.svelte";
   import TemplateDialog from "./TemplateDialog.svelte";
   import SourcePlayerCard from "./SourcePlayerCard.svelte"; // 数据源卡：ongenerate 转发主 CTA 链路
+  import SavePathCard from "./SavePathCard.svelte"; // 生成图保存位置：正式四段目录 / 另存到别处
   import GenSettingsCard from "./GenSettingsCard.svelte"; // 生成设置卡：onopentemplates 回调
   import { t } from "../../text";
   import { formatError, showError } from "../../ui/dialog";
@@ -210,6 +211,8 @@
     </div>
 
     <div class="wb-right">
+      <!-- 生成图保存位置（正式四段目录 / 另存到别处），与保存并替换、批量收尾、落点预览共用 -->
+      <SavePathCard />
       <!-- 生成设置（内容 + 画幅两区）；模板管理弹窗由本父级持有开关状态 -->
       <GenSettingsCard onopentemplates={() => (templateOpen = true)} />
 

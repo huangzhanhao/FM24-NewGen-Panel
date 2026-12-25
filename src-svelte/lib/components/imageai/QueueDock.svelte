@@ -591,7 +591,7 @@
                     type="button"
                     class="btn sm w-full"
                     use:tip={t.gen.queue.saveImage}
-                    onclick={() => void saveGeneratedImageAs(im.id, im.path)}
+                    onclick={() => void saveGeneratedImageAs(im.id, im.path, e.uid)}
                   >
                     <Icon name="download" size={12} />
                     {t.gen.queue.saveImage}

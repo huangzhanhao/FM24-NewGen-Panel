@@ -353,6 +353,36 @@ mod tests {
     use crate::image_ai::types::{DetailPools, ProviderKind, SealedKey};
 
     #[test]
+    fn settings_default_save_mode_and_old_file_compat() {
+        // 主题：保存位置设置的持久化往返与老文件兼容（缺字段 = 当前行为 generated）。
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = Config::builtin();
+        assert_eq!(cfg.settings.save_mode, crate::image_ai::SaveMode::Generated);
+        assert!(cfg.settings.custom_save_dir.is_empty());
+        cfg.settings.save_mode = crate::image_ai::SaveMode::Formal;
+        cfg.settings.custom_save_dir = "D:/out".into();
+        cfg.save_providers(dir.path()).unwrap();
+        let back = Config::load(dir.path()).unwrap();
+        assert_eq!(back.settings.save_mode, crate::image_ai::SaveMode::Formal);
+        assert_eq!(back.settings.custom_save_dir, "D:/out");
+        // 老文件没有新字段：加载成功且默认走 generated / 空自定义目录。
+        let old = serde_json::json!({
+            "providers": [],
+            "settings": {
+                "defaultProviderId": "openai",
+                "historyLimit": 20,
+                "galleryRecordLimit": 100,
+                "concurrency": 1,
+                "namingPattern": "{uid}_{index}"
+            }
+        });
+        fs::write(providers_path(dir.path()), old.to_string()).unwrap();
+        let loaded = Config::load(dir.path()).unwrap();
+        assert_eq!(loaded.settings.save_mode, crate::image_ai::SaveMode::Generated);
+        assert!(loaded.settings.custom_save_dir.is_empty());
+    }
+
+    #[test]
     fn builtin_template_pools_content_and_key_order() {
         // 内置默认模板的 pools 契约：码值映射抽查（族裔 0–10、肤色 0–19 覆盖全码段含两端）。
         let pools = &Config::builtin().templates[0].pools;

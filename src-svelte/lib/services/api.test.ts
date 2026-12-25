@@ -97,6 +97,22 @@ describe('api 封装', () => {
     expect(batches).toEqual([[{ uid: 'r-1' }]]);
   });
 
+  it('saveImageSettings 命令名与参数形状', async () => {
+    invoke.mockReset();
+    invoke.mockResolvedValue({});
+    const settings = {
+      defaultProviderId: 'openai',
+      historyLimit: 20,
+      galleryRecordLimit: 100,
+      concurrency: 1,
+      namingPattern: '{uid}_{index}',
+      saveMode: 'formal' as const,
+      customSaveDir: 'D:/out',
+    };
+    await api.saveImageSettings(settings);
+    expect(invoke).toHaveBeenCalledWith('save_image_settings', { settings });
+  });
+
   it('setCurrentFm / scanFm：命令名与参数形状', async () => {
     invoke.mockResolvedValue({});
     await api.setCurrentFm('X.fm');

@@ -7,7 +7,7 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import type {
-  AppSnapshot, GalleryItem, GenImage, GenRequest, SaveReplaceResult, SaveTargetPreview, GenResult, GeneratedImage, ImageConfig, ImageScanResult, IntegrityResult, LogLine,
+  AppSnapshot, GalleryItem, GenImage, GenRequest, GenSettings, SaveReplaceResult, SaveTargetPreview, GenResult, GeneratedImage, ImageConfig, ImageScanResult, IntegrityResult, LogLine,
   NationalityDoc, PageResult, PlayerChunk, PlayerPreview, PlayerRecord, PreflightResult, PromptTemplate, ProviderConfig,
   QueueEntry, RenderOutcome, ReplaceArgs, RtfScanResult, SnapshotEntry, SnapshotInfo,
 } from '../types'; // 仅导入类型，编译后完全抹去（不产生运行时代码）
@@ -165,6 +165,8 @@ export const api = {
   queryLogs: (level: string, only: boolean, offset: number, limit: number) => invoke<PageResult<LogLine>>('query_logs', { level, only, offset, limit }),
   // 取 AI 生图全量配置（Provider 列表、提示词模板、密钥状态等），AI 设置页数据源。
   getImageAiState: () => invoke<ImageConfig>('get_image_ai_state'),
+  // 保存生图设置（生成图保存位置等），返回更新后的完整 AI 配置。
+  saveImageSettings: (settings: GenSettings) => invoke<ImageConfig>('save_image_settings', { settings }),
   // 画廊记录：持久清单 + 查询期现算的图片存在性（imageAvailable；绝不写回后端文件）。
   getGallery: () => invoke<GalleryItem[]>('get_gallery'),
   // 新增/更新一个 Provider，返回更新后的完整 AI 配置。

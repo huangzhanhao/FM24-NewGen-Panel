@@ -1,12 +1,12 @@
 /**
- * 规则文件（data/rules/standard2.json / standard3.json）的纯数据层：
+ * 规则文件（data/rules/standard2.json / standard3.json / standard4.json）的纯数据层：
  * 解析校验、类型收窄、目录引用统计与配置体检。
  *
  * 这里只放不依赖 Svelte/Tauri 的纯函数，供 RuleEditor 的交互层复用，也方便单测覆盖。
  * 保存仍走 api.saveRuleFile（后端按各标准 schema 做权威校验），前端不重复实现业务校验。
  */
 
-export type RuleStandard = 'standard2' | 'standard3';
+export type RuleStandard = 'standard2' | 'standard3' | 'standard4';
 
 /** FM 种族码固定范围。 */
 export const RACE_CODES = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10'] as const;
@@ -139,19 +139,104 @@ function normalizeS3(raw: unknown): S3Doc {
   };
 }
 
+// ===================== 标准四 ========================================================================================
+
+/** 标准四四个码维（与 RelaxOrder / CodeDomains 的键一致；顺序即目录段位：种族→肤色→发长→发色）。 */
+export const CODE_DIMS = ['Ethnicity', 'Skin', 'HairLength', 'HairColor'] as const;
+export type CodeDim = (typeof CODE_DIMS)[number];
+
+/** 一维码域：码值取连续整数 [First, First + Count)，段名按规范十进制书写。 */
+export interface S4Axis {
+  First: number;
+  Count: number;
+}
+
+export interface S4Doc {
+  Version: number;
+  CodeDomains: Record<CodeDim, S4Axis>;
+  RelaxOrder: CodeDim[];
+  [key: string]: unknown;
+}
+
+/** 三种标准文档的联合类型（目录引用与体检只依赖公共字段与判别函数）。 */
+export type AnyRuleDoc = S2Doc | S3Doc | S4Doc;
+
+function readS4Axis(value: unknown, where: string): S4Axis {
+  if (!isRecord(value) || typeof value.First !== 'number' || typeof value.Count !== 'number') {
+    throw new Error(`${where} 应为 { First, Count } 数字对象`);
+  }
+  return { ...value, First: value.First, Count: value.Count };
+}
+
+function normalizeS4(raw: unknown): S4Doc {
+  if (!isRecord(raw)) throw new Error('规则文件顶层应为 JSON 对象');
+  const domainsRaw = raw.CodeDomains;
+  if (!isRecord(domainsRaw)) throw new Error('CodeDomains 应为四维码域对象');
+  const domains = {} as Record<CodeDim, S4Axis>;
+  for (const dim of CODE_DIMS) {
+    domains[dim] = readS4Axis(domainsRaw[dim], `CodeDomains.${dim}`);
+  }
+  // RelaxOrder 必须恰好是四维各一次：非排列（缺维/重复/未知维度）在结构化界面里无法表达，
+  // 抛出中文定位错误让调用方进源码模式修复（后端 validate 同样拒绝）。
+  const orderRaw = raw.RelaxOrder;
+  if (!Array.isArray(orderRaw) || orderRaw.some((d) => typeof d !== 'string')) {
+    throw new Error('RelaxOrder 应为维度名数组');
+  }
+  const order = orderRaw as string[];
+  const isPermutation =
+    order.length === CODE_DIMS.length &&
+    new Set(order).size === CODE_DIMS.length &&
+    order.every((d) => (CODE_DIMS as readonly string[]).includes(d));
+  if (!isPermutation) {
+    throw new Error(`RelaxOrder 必须恰好包含 ${CODE_DIMS.join(' / ')} 各一次`);
+  }
+  if (raw.Version !== undefined && typeof raw.Version !== 'number') {
+    throw new Error('Version 应为数字');
+  }
+  return {
+    ...raw,
+    // 缺失 Version 按 0 载入（体检报「仅支持 1」），不静默默认成 1 让非法文件看似合法。
+    Version: typeof raw.Version === 'number' ? raw.Version : 0,
+    CodeDomains: domains,
+    RelaxOrder: order as CodeDim[],
+  };
+}
+
+/** 一维码域是否合法：First/Count 为整数、Count > 0 且 First + Count ≤ 256（与后端 validate 同口径）。 */
+export function s4AxisValid(axis: S4Axis): boolean {
+  return (
+    Number.isInteger(axis.First) &&
+    Number.isInteger(axis.Count) &&
+    axis.First >= 0 &&
+    axis.First <= 255 &&
+    axis.Count > 0 &&
+    axis.First + axis.Count <= 256
+  );
+}
+
+/** 标准四目录规模：全网格目录总数（含各层容器）与四级叶子数；任一维码域非法时返回 0。 */
+export function s4DirScale(doc: S4Doc): { total: number; leaves: number } {
+  const axes = CODE_DIMS.map((d) => doc.CodeDomains[d]);
+  if (!axes.every(s4AxisValid)) return { total: 0, leaves: 0 };
+  const [e, s, h, c] = axes.map((a) => a.Count);
+  return { total: e + e * s + e * s * h + e * s * h * c, leaves: e * s * h * c };
+}
+
 /** 按标准解析原始 JSON 文本；失败抛带中文定位信息的 Error（由调用方决定提示或进源码模式）。 */
-export function parseRuleFile(name: RuleStandard, text: string): S2Doc | S3Doc {
+export function parseRuleFile(name: RuleStandard, text: string): AnyRuleDoc {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch (e) {
     throw new Error(`JSON 格式错误：${e instanceof Error ? e.message : String(e)}`);
   }
-  return name === 'standard2' ? normalizeS2(raw) : normalizeS3(raw);
+  if (name === 'standard2') return normalizeS2(raw);
+  if (name === 'standard3') return normalizeS3(raw);
+  return normalizeS4(raw);
 }
 
 /** 结构化文档 → 落盘 JSON 文本（两空格缩进，与后端 json_store::save 的 pretty 格式一致）。 */
-export function formatDoc(doc: S2Doc | S3Doc): string {
+export function formatDoc(doc: AnyRuleDoc): string {
   return JSON.stringify(doc, null, 2);
 }
 
@@ -222,7 +307,7 @@ export function blockKind(
  * 口径覆盖会被后端校验的引用点（Ethnics / CodeRules / 规则块键 / 规则目录 / 类别映射），
  * 用于目录标签上的「N 处引用」与删除前确认；不追求与运行时逐一等价，只做破坏性提示。
  */
-export function folderUsageMap(name: RuleStandard, doc: S2Doc | S3Doc): Map<string, number> {
+export function folderUsageMap(name: RuleStandard, doc: AnyRuleDoc): Map<string, number> {
   const uses = new Map<string, number>();
   const hit = (dir: string) => {
     if (!dir) return;
@@ -238,6 +323,8 @@ export function folderUsageMap(name: RuleStandard, doc: S2Doc | S3Doc): Map<stri
     }
     return uses;
   }
+
+  if (name === 'standard4') return uses; // 标准四没有目录清单，目录由码域现算，无目录引用
 
   const d = doc as S3Doc;
   for (const dir of Object.values(d.Ethnics)) hit(dir);
@@ -269,28 +356,47 @@ export type HealthIssue =
   | { kind: 'badRefs'; count: number }
   | { kind: 'missingDefault' }
   | { kind: 'badVersion'; version: number }
-  | { kind: 'orphanDefaultCodes'; count: number };
+  | { kind: 'orphanDefaultCodes'; count: number }
+  | { kind: 'badS4Version'; version: number }
+  | { kind: 'badDomain'; dim: CodeDim }
+  | { kind: 'badRelaxOrder' };
 
 /** 结构性体检（与后端 validate 的关键不变量对齐，用于概览页跳转修复）。 */
-export function healthIssues(name: RuleStandard, doc: S2Doc | S3Doc): HealthIssue[] {
+export function healthIssues(name: RuleStandard, doc: AnyRuleDoc): HealthIssue[] {
+  if (name === 'standard4') {
+    const d = doc as S4Doc;
+    const issues: HealthIssue[] = [];
+    if (d.Version !== 1) issues.push({ kind: 'badS4Version', version: d.Version });
+    for (const dim of CODE_DIMS) {
+      if (!s4AxisValid(d.CodeDomains[dim])) issues.push({ kind: 'badDomain', dim });
+    }
+    const order = d.RelaxOrder;
+    const isPermutation =
+      order.length === CODE_DIMS.length &&
+      new Set(order).size === CODE_DIMS.length &&
+      order.every((dim) => (CODE_DIMS as readonly string[]).includes(dim));
+    if (!isPermutation) issues.push({ kind: 'badRelaxOrder' });
+    return issues;
+  }
   const issues: HealthIssue[] = [];
-  const folderSet = new Set(doc.FolderList);
-  if (doc.FolderList.length === 0) issues.push({ kind: 'emptyFolders' });
-  if (Object.keys(doc.Ethnics).length === 0) issues.push({ kind: 'emptyEthnics' });
-  const dupCount = doc.FolderList.length - folderSet.size;
+  const listed = doc as S2Doc | S3Doc;
+  const folderSet = new Set(listed.FolderList);
+  if (listed.FolderList.length === 0) issues.push({ kind: 'emptyFolders' });
+  if (Object.keys(listed.Ethnics).length === 0) issues.push({ kind: 'emptyEthnics' });
+  const dupCount = listed.FolderList.length - folderSet.size;
   if (dupCount > 0) issues.push({ kind: 'dupFolders', count: dupCount });
 
-  const badEthnics = Object.values(doc.Ethnics).filter((dir) => !folderSet.has(dir)).length;
+  const badEthnics = Object.values(listed.Ethnics).filter((dir) => !folderSet.has(dir)).length;
   if (badEthnics > 0) issues.push({ kind: 'badEthnics', count: badEthnics });
 
   let badRefs = 0;
   if (name === 'standard2') {
-    for (const rule of Object.values((doc as S2Doc).CodeRules)) {
+    for (const rule of Object.values((listed as S2Doc).CodeRules)) {
       badRefs += rule.prefer.filter((d) => !folderSet.has(d)).length;
       if (rule.fallback && !folderSet.has(rule.fallback)) badRefs += 1;
     }
   } else {
-    const d = doc as S3Doc;
+    const d = listed as S3Doc;
     if (d.Version !== 4) issues.push({ kind: 'badVersion', version: d.Version });
     if (!Object.hasOwn(d.EthnicityMappingRules, '_DEFAULT_')) {
       issues.push({ kind: 'missingDefault' });

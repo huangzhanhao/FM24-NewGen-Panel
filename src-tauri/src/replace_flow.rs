@@ -338,12 +338,13 @@ fn map_stage(
     let t_index = Instant::now();
     // 借用缓存中的扫描结果零克隆建 mapper；未命中缓存才现场扫盘，并按一级子目录上报进度。
     // 扫出的 PackScan 交回命令层缓存，避免下次重扫。
-    let (mut mapper, fresh_scan) = match &params.pre_scan {
-        Some(scan) => (
-            FaceMapper::from_scan(scan, &params.rule_config, params.source_xml.clone())
-                .map_err(|e| failed(&e))?,
-            None,
-        ),
+    let (mut mapper, fresh_scan, index_label) = match &params.pre_scan {
+        Some(scan) => {
+            let mapper = FaceMapper::from_scan(scan, &params.rule_config, params.source_xml.clone())
+                .map_err(|e| failed(&e))?;
+            let label = layout_label(&mapper.layout, scan, &params.rule_config);
+            (mapper, None, label)
+        }
         None => {
             let scan = facepack_scanner::scan_pack_progress(
                 &params.img_dir,
@@ -363,14 +364,15 @@ fn map_stage(
             let mapper =
                 FaceMapper::from_scan(&scan, &params.rule_config, params.source_xml.clone())
                     .map_err(|e| failed(&e))?;
-            (mapper, Some(Arc::new(scan)))
+            let label = layout_label(&mapper.layout, &scan, &params.rule_config);
+            (mapper, Some(Arc::new(scan)), label)
         }
     };
     logger.info(
         "replace",
         format!(
             "头像包索引完成：{}，耗时 {:.1?}（{}）",
-            layout_label(&mapper.layout),
+            index_label,
             t_index.elapsed(),
             if cached_index {
                 "命中「扫描头像」缓存，未扫盘"
@@ -472,20 +474,36 @@ fn mode_label(mode: &Mode) -> &'static str {
 }
 
 /// 布局判定的中文描述（日志用）。
-fn layout_label(layout: &PackLayout) -> String {
+/// 标准四的 `PackLayout.complete` 是判定层「四层全网格」超集口径，日志里改按完整性反向校验的
+/// 一级骨架（`required()`）口径判断齐全/不全，避免与卡片/完整性检查结论不一致。
+fn layout_label(layout: &PackLayout, scan: &PackScan, config: &RuleConfig) -> String {
     match layout {
         PackLayout::Flat => "标准一：图片平铺，无种族子目录".into(),
         PackLayout::Empty => "空包（无子目录且无图片）".into(),
-        PackLayout::Standard { standard, complete } => format!(
-            "标准{standard}，{}",
-            if *complete {
-                "配置目录齐全"
+        PackLayout::Standard { standard, complete } => {
+            let complete = if *standard == 4 {
+                match config.dir_specs().into_iter().find(|(t, _)| *t == 4) {
+                    Some((_, spec)) => {
+                        let required = spec.required();
+                        !required.is_empty()
+                            && required.iter().all(|d| scan.recursive_pools.contains_key(d))
+                    }
+                    None => *complete,
+                }
             } else {
-                "配置目录不全"
-            }
-        ),
+                *complete
+            };
+            format!(
+                "标准{standard}，{}",
+                if complete {
+                    "配置目录齐全"
+                } else {
+                    "配置目录不全"
+                }
+            )
+        }
         PackLayout::Unknown => {
-            "无法识别标准：子目录与 FolderList 均不匹配，将递归全池随机抽图".into()
+            "无法识别标准：子目录与各标准的目录口径均不匹配，将递归全池随机抽图".into()
         }
     }
 }
@@ -575,6 +593,33 @@ mod tests {
             format_code: crate::rtf_scanner::RtfFormat::Basic,
             language: "English".to_string(),
         }
+    }
+
+    #[test]
+    fn layout_label_standard4_uses_skeleton_required_semantics() {
+        // 主题：L4 —— 标准四日志文案按 required() 一级骨架判齐全/不全，不沿用 PackLayout.complete
+        //（后者是四层全网格超集口径，会和卡片/完整性结论打架）。
+        let cfg = RuleConfig::builtin();
+        let layout = PackLayout::Standard { standard: 4, complete: false };
+        let empty_scan = PackScan {
+            faces_map: Default::default(),
+            root_images: Default::default(),
+            recursive_pools: Default::default(),
+        };
+        assert!(layout_label(&layout, &empty_scan, &cfg).contains("配置目录不全"));
+        let skeleton: std::collections::BTreeMap<String, BTreeSet<String>> = cfg
+            .standard4
+            .grid()
+            .first_level()
+            .into_iter()
+            .map(|d| (d, BTreeSet::new()))
+            .collect();
+        let scan = PackScan {
+            faces_map: Default::default(),
+            root_images: Default::default(),
+            recursive_pools: skeleton,
+        };
+        assert!(layout_label(&layout, &scan, &cfg).contains("配置目录齐全"));
     }
 
     #[test]

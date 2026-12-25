@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import s2Raw from "../../src-tauri/assets/standard2.json?raw";
 import s3Raw from "../../src-tauri/assets/standard3.json?raw";
+import s4Raw from "../../src-tauri/assets/standard4.json?raw";
 import {
   blockKind,
   folderUsageMap,
@@ -10,9 +11,11 @@ import {
   mappingKind,
   parseRuleFile,
   ruleDirs,
+  s4DirScale,
   sortedKeys,
   type S2Doc,
   type S3Doc,
+  type S4Doc,
 } from "./rules";
 
 const s2Text = JSON.stringify({
@@ -44,6 +47,17 @@ const s3Text = JSON.stringify({
   FolderMappingFemale: { Mestizo: ["WF/Mestizo"] },
 });
 
+const s4Text = JSON.stringify({
+  Version: 1,
+  CodeDomains: {
+    Ethnicity: { First: 0, Count: 11 },
+    Skin: { First: 0, Count: 20 },
+    HairLength: { First: 0, Count: 6 },
+    HairColor: { First: 1, Count: 19 },
+  },
+  RelaxOrder: ["HairColor", "HairLength", "Skin", "Ethnicity"],
+});
+
 describe("规则文件解析", () => {
   it("标准二收窄常见字段并保留未知字段", () => {
     const doc = parseRuleFile("standard2", s2Text) as S2Doc;
@@ -72,6 +86,36 @@ describe("规则文件解析", () => {
     ).toThrow(/DefaultCodes\[ESP\] 应为数字数组/);
   });
 
+  it("标准四收窄码域与放宽顺序，默认规模 26631 目录 / 25080 叶子", () => {
+    const doc = parseRuleFile("standard4", s4Text) as S4Doc;
+    expect(doc.Version).toBe(1);
+    expect(doc.CodeDomains.HairColor).toEqual({ First: 1, Count: 19 });
+    expect(doc.RelaxOrder).toEqual(["HairColor", "HairLength", "Skin", "Ethnicity"]);
+    expect(s4DirScale(doc)).toEqual({ total: 26631, leaves: 25080 });
+    expect(parseRuleFile("standard4", formatDoc(doc))).toEqual(doc);
+  });
+
+  it("标准四结构错误抛中文定位错误（码域缺维 / RelaxOrder 非排列）", () => {
+    expect(() => parseRuleFile("standard4", JSON.stringify({ CodeDomains: {}, RelaxOrder: [] }))).toThrow(
+      /CodeDomains\.Ethnicity 应为 \{ First, Count \} 数字对象/,
+    );
+    expect(() =>
+      parseRuleFile(
+        "standard4",
+        JSON.stringify({
+          Version: 1,
+          CodeDomains: {
+            Ethnicity: { First: 0, Count: 11 },
+            Skin: { First: 0, Count: 20 },
+            HairLength: { First: 0, Count: 6 },
+            HairColor: { First: 1, Count: 19 },
+          },
+          RelaxOrder: ["HairColor", "HairColor", "Skin", "Ethnicity"],
+        }),
+      ),
+    ).toThrow(/RelaxOrder 必须恰好包含/);
+  });
+
   it("formatDoc 可被再次解析，语义不丢", () => {
     const doc = parseRuleFile("standard3", s3Text);
     const again = parseRuleFile("standard3", formatDoc(doc));
@@ -82,6 +126,7 @@ describe("规则文件解析", () => {
     for (const [name, text] of [
       ["standard2", s2Raw],
       ["standard3", s3Raw],
+      ["standard4", s4Raw],
     ] as const) {
       const doc = parseRuleFile(name, text);
       expect(parseRuleFile(name, formatDoc(doc))).toEqual(doc);
@@ -149,6 +194,22 @@ describe("目录引用与体检", () => {
     expect(issues3.map((i) => i.kind)).toEqual(
       expect.arrayContaining(["dupFolders", "badEthnics", "badRefs", "missingDefault", "orphanDefaultCodes"]),
     );
+  });
+
+  it("标准四没有目录清单：引用统计为空，体检对齐后端 validate", () => {
+    const doc = parseRuleFile("standard4", s4Text) as S4Doc;
+    expect(folderUsageMap("standard4", doc).size).toBe(0);
+    expect(healthIssues("standard4", doc)).toEqual([]);
+    doc.Version = 0;
+    doc.CodeDomains.Skin = { First: 0, Count: 0 };
+    doc.CodeDomains.HairColor = { First: 200, Count: 100 };
+    doc.RelaxOrder = ["HairColor", "HairColor", "Skin", "Ethnicity"];
+    const kinds = healthIssues("standard4", doc).map((i) => i.kind);
+    expect(kinds).toEqual(
+      expect.arrayContaining(["badS4Version", "badDomain", "badRelaxOrder"]),
+    );
+    expect(kinds.filter((k) => k === "badDomain")).toHaveLength(2);
+    expect(s4DirScale(doc)).toEqual({ total: 0, leaves: 0 });
   });
 
   it("块键分类与排序键", () => {

@@ -1,8 +1,8 @@
-<!-- RuleEditor · 规则配置工作台：把 data/rules/standard2|standard3.json 从纯文本编辑升级为结构化交互。
-     左侧分区导航 + 右侧分节编辑器：目录清单 / 国籍映射 / 种族码修正（标准二）/ 规则块（标准三）/ 全局设置。
+<!-- RuleEditor · 规则配置工作台：把 data/rules/standard2|standard3|standard4.json 从纯文本编辑升级为结构化交互。
+     左侧分区导航 + 右侧分节编辑器：目录清单 / 国籍映射 / 种族码修正（标准二）/ 规则块（标准三）/ 全局设置 / 四码码域与放宽顺序（标准四）。
      顶部可切标准、切「源码」高级模式；保存仍走原命令，后端按各标准 schema 做权威校验。
      切换标准、关闭与进入源码前都会检查未保存修改。
-     【拆分建议】本组件约 2500 行（导航 + 六个分区 + 源码模式 + 样式）。
+     【拆分建议】本组件约 2700 行（导航 + 七个分区 + 源码模式 + 样式）。
      判定逻辑已收进 rules.ts，组件只剩交互与绑定；继续增长时把分区拆成子组件（FoldersPane / EthnicsPane / BlocksPane），
      共享状态用 props + 回调，别再往这个文件塞新分区。 -->
 <script lang="ts">
@@ -13,6 +13,7 @@
   import { appStore, refreshSnapshot, tip } from "../../stores/app.svelte";
   import Icon from "../../ui/Icon.svelte";
   import {
+    CODE_DIMS,
     RACE_CODES,
     blockKind,
     directDir,
@@ -23,21 +24,25 @@
     parseRuleFile,
     randomDirs,
     ruleDirs,
+    s4AxisValid,
+    s4DirScale,
     sortedKeys,
     weightedList,
+    type CodeDim,
     type HealthIssue,
     type MappingKind,
     type MappingRule,
     type RuleStandard,
     type S2Doc,
     type S3Doc,
+    type S4Doc,
   } from "../../rules";
 
-  type SectionId = "overview" | "folders" | "ethnics" | "codeRules" | "blocks" | "settings";
+  type SectionId = "overview" | "folders" | "ethnics" | "codeRules" | "blocks" | "settings" | "codeDomains";
   type NavIcon = "gear" | "folder" | "file" | "dice" | "play";
-  type AnyDoc = S2Doc | S3Doc;
+  type AnyDoc = S2Doc | S3Doc | S4Doc;
 
-  const STANDARDS: RuleStandard[] = ["standard2", "standard3"];
+  const STANDARDS: RuleStandard[] = ["standard2", "standard3", "standard4"];
 
   let open = $state(false);
   let active = $state<RuleStandard>("standard2");
@@ -45,8 +50,10 @@
 
   let doc2 = $state<S2Doc | null>(null);
   let doc3 = $state<S3Doc | null>(null);
+  let doc4 = $state<S4Doc | null>(null);
   let baseline2 = $state("");
   let baseline3 = $state("");
+  let baseline4 = $state("");
   let rawMode = $state(false);
   let rawText = $state("");
   let rawBaseline = $state("");
@@ -74,14 +81,24 @@
   // ===================== 文档 / 脏标记 ===============================================================================
 
   function currentDoc(): AnyDoc | null {
-    return active === "standard2" ? doc2 : doc3;
+    return active === "standard2" ? doc2 : active === "standard3" ? doc3 : doc4;
   }
 
-  const doc = $derived<AnyDoc | null>(active === "standard2" ? doc2 : doc3);
+  /** 标准二/三有 FolderList + Ethnics；标准四只有码域（用它把 AnyDoc 收窄到名单式文档）。 */
+  function hasFolders(d: AnyDoc | null): d is S2Doc | S3Doc {
+    if (!d) return false;
+    const raw = d as { FolderList?: unknown; Ethnics?: unknown };
+    return Array.isArray(raw.FolderList) && typeof raw.Ethnics === "object" && raw.Ethnics !== null;
+  }
+
+  const doc = $derived<AnyDoc | null>(active === "standard2" ? doc2 : active === "standard3" ? doc3 : doc4);
   const s2 = $derived<S2Doc | null>(active === "standard2" ? doc2 : null);
   const s3 = $derived<S3Doc | null>(active === "standard3" ? doc3 : null);
+  const s4 = $derived<S4Doc | null>(active === "standard4" ? doc4 : null);
+  const s4Scale = $derived(s4 ? s4DirScale(s4) : { total: 0, leaves: 0 });
+  const standardNo = $derived(active === "standard2" ? 2 : active === "standard3" ? 3 : 4);
 
-  const baseline = $derived(active === "standard2" ? baseline2 : baseline3);
+  const baseline = $derived(active === "standard2" ? baseline2 : active === "standard3" ? baseline3 : baseline4);
   const dirty = $derived(
     rawMode ? rawText !== rawBaseline : !!doc && formatDoc(doc) !== baseline,
   );
@@ -89,7 +106,7 @@
 
   const usage = $derived(doc ? folderUsageMap(active, doc) : new Map<string, number>());
   const issues = $derived(doc ? healthIssues(active, doc) : []);
-  const folders = $derived(doc?.FolderList ?? []);
+  const folders = $derived(hasFolders(doc) ? doc.FolderList : []);
   const filePath = $derived(`data/rules/${active}.json`);
 
   const folderVisible = $derived.by(() => {
@@ -98,14 +115,15 @@
   });
 
   const nationRows = $derived.by(() => {
-    if (!doc) return [];
+    if (!hasFolders(doc)) return [];
+    const ethnics = doc.Ethnics;
     const q = nationQuery.trim().toLowerCase();
-    return sortedKeys(doc.Ethnics)
+    return sortedKeys(ethnics)
       .filter((code) => {
         if (!q) return true;
-        return code.toLowerCase().includes(q) || doc.Ethnics[code].toLowerCase().includes(q);
+        return code.toLowerCase().includes(q) || ethnics[code].toLowerCase().includes(q);
       })
-      .map((code) => ({ code, dir: doc.Ethnics[code] }));
+      .map((code) => ({ code, dir: ethnics[code] }));
   });
   const nationPageCount = $derived(Math.max(1, Math.ceil(nationRows.length / NATION_PAGE_SIZE)));
   const nationVisible = $derived(
@@ -154,6 +172,14 @@
   );
 
   const stats = $derived.by(() => {
+    if (active === "standard4") {
+      return [
+        { label: t.ruleEditor.statDims, value: CODE_DIMS.length },
+        { label: t.ruleEditor.statRelaxLevels, value: s4?.RelaxOrder.length ?? 0 },
+        { label: t.ruleEditor.statLeaves, value: s4Scale.leaves },
+        { label: t.ruleEditor.statDirs, value: s4Scale.total },
+      ];
+    }
     if (active === "standard2") {
       return [
         { label: t.ruleEditor.statFolders, value: s2?.FolderList.length ?? 0 },
@@ -186,25 +212,38 @@
         return { title: t.ruleEditor.blocks.title, desc: t.ruleEditor.blocks.desc };
       case "settings":
         return { title: t.ruleEditor.settings.title, desc: t.ruleEditor.settings.desc };
+      case "codeDomains":
+        return { title: t.ruleEditor.codeDomains.title, desc: t.ruleEditor.codeDomains.desc };
       default:
         return { title: t.ruleEditor.overview.title, desc: t.ruleEditor.overview.desc };
     }
   });
 
   const navItems = $derived.by(() => {
+    if (active === "standard4") {
+      return [
+        { id: "overview" as SectionId, icon: "gear" as NavIcon, label: t.ruleEditor.sections.overview },
+        {
+          id: "codeDomains" as SectionId,
+          icon: "dice" as NavIcon,
+          label: t.ruleEditor.sections.codeDomains,
+          count: s4?.RelaxOrder.length ?? 0,
+        },
+      ];
+    }
     const items: { id: SectionId; icon: NavIcon; label: string; count?: number }[] = [
       { id: "overview", icon: "gear", label: t.ruleEditor.sections.overview },
       {
         id: "folders",
         icon: "folder",
         label: t.ruleEditor.sections.folders,
-        count: doc?.FolderList.length ?? 0,
+        count: folders.length,
       },
       {
         id: "ethnics",
         icon: "file",
         label: t.ruleEditor.sections.ethnics,
-        count: Object.keys(doc?.Ethnics ?? {}).length,
+        count: hasFolders(doc) ? Object.keys(doc.Ethnics).length : 0,
       },
     ];
     if (active === "standard2") {
@@ -246,14 +285,17 @@
       if (seq !== loadSeq || name !== active) return;
       try {
         const parsed = parseRuleFile(name, text);
-        newNationFolder = parsed.FolderList[0] ?? "";
+        newNationFolder = hasFolders(parsed) ? (parsed.FolderList[0] ?? "") : "";
         if (name === "standard2") {
           doc2 = parsed as S2Doc;
           baseline2 = formatDoc(parsed);
-        } else {
+        } else if (name === "standard3") {
           doc3 = parsed as S3Doc;
           baseline3 = formatDoc(parsed);
           ensureSelectedBlock(parsed as S3Doc);
+        } else {
+          doc4 = parsed as S4Doc;
+          baseline4 = formatDoc(parsed);
         }
         rawText = formatDoc(parsed);
         rawBaseline = rawText;
@@ -263,9 +305,12 @@
         if (name === "standard2") {
           doc2 = null;
           baseline2 = "";
-        } else {
+        } else if (name === "standard3") {
           doc3 = null;
           baseline3 = "";
+        } else {
+          doc4 = null;
+          baseline4 = "";
         }
         rawText = text;
         rawBaseline = text;
@@ -314,7 +359,11 @@
   }
 
   function standardLabel(name: RuleStandard): string {
-    return name === "standard2" ? t.ruleEditor.std2Label : t.ruleEditor.std3Label;
+    return name === "standard2"
+      ? t.ruleEditor.std2Label
+      : name === "standard3"
+        ? t.ruleEditor.std3Label
+        : t.ruleEditor.std4Label;
   }
 
   async function save() {
@@ -330,10 +379,13 @@
       if (name === "standard2") {
         doc2 = parsed as S2Doc;
         baseline2 = formatted;
-      } else {
+      } else if (name === "standard3") {
         doc3 = parsed as S3Doc;
         baseline3 = formatted;
         ensureSelectedBlock(parsed as S3Doc);
+      } else {
+        doc4 = parsed as S4Doc;
+        baseline4 = formatted;
       }
       if (active === name) {
         rawText = formatted;
@@ -361,9 +413,11 @@
     try {
       const parsed = parseRuleFile(active, rawText);
       if (active === "standard2") doc2 = parsed as S2Doc;
-      else {
+      else if (active === "standard3") {
         doc3 = parsed as S3Doc;
         ensureSelectedBlock(parsed as S3Doc);
+      } else {
+        doc4 = parsed as S4Doc;
       }
       rawMode = false;
       notice = "";
@@ -397,7 +451,7 @@
 
   function addFolder() {
     const d = currentDoc();
-    if (!d) return;
+    if (!hasFolders(d)) return;
     const name = newFolder.trim();
     if (!name) {
       notice = t.ruleEditor.folders.blank;
@@ -415,7 +469,7 @@
 
   async function removeFolder(name: string) {
     const d = currentDoc();
-    if (!d) return;
+    if (!hasFolders(d)) return;
     const used = usage.get(name) ?? 0;
     const ok = await ask(t.ruleEditor.folders.removeConfirm(name, used), {
       title: t.ruleEditor.unsavedTitle,
@@ -430,7 +484,7 @@
 
   function addNation() {
     const d = currentDoc();
-    if (!d) return;
+    if (!hasFolders(d)) return;
     const code = newNation.trim().toUpperCase();
     if (!/^[A-Z]{2,3}$/.test(code)) {
       notice = t.ruleEditor.ethnics.invalidCode;
@@ -451,7 +505,7 @@
 
   async function removeNation(code: string) {
     const d = currentDoc();
-    if (!d) return;
+    if (!hasFolders(d)) return;
     const cascade =
       active === "standard3" &&
       (Object.hasOwn((d as S3Doc).DefaultCodes, code) ||
@@ -476,7 +530,7 @@
 
   function setNationFolder(code: string, dir: string) {
     const d = currentDoc();
-    if (d) d.Ethnics[code] = dir;
+    if (hasFolders(d)) d.Ethnics[code] = dir;
   }
 
   // ===================== 标准二：种族码修正 ==========================================================================
@@ -560,7 +614,8 @@
   }
 
   function firstFolder(): string {
-    return currentDoc()?.FolderList[0] ?? "";
+    const d = currentDoc();
+    return hasFolders(d) ? (d.FolderList[0] ?? "") : "";
   }
 
   function ruleTypeHint(kind: MappingKind | null): string {
@@ -734,6 +789,33 @@
     if (s3) s3.Fallback = mode;
   }
 
+  // ===================== 标准四：码域与放宽顺序 ======================================================================
+
+  /** 码域数字输入写回：空串 / 非数字按 0 落值（交给配置体检报「码域无效」，不让 NaN 进 JSON）。 */
+  function s4SetAxis(dim: CodeDim, field: "First" | "Count", raw: string) {
+    if (!s4) return;
+    const n = Number(raw);
+    s4.CodeDomains[dim][field] = Number.isFinite(n) ? Math.trunc(n) : 0;
+    notice = "";
+  }
+
+  function s4SetVersion(raw: string) {
+    if (!s4) return;
+    const n = Number(raw);
+    s4.Version = Number.isFinite(n) ? Math.trunc(n) : 0;
+    notice = "";
+  }
+
+  /** 放宽顺序上移 / 下移一格（RelaxOrder 恒为四维排列，只换位置不改集合）。 */
+  function moveRelax(index: number, delta: number) {
+    if (!s4) return;
+    const order = s4.RelaxOrder;
+    const to = index + delta;
+    if (to < 0 || to >= order.length) return;
+    const [item] = order.splice(index, 1);
+    order.splice(to, 0, item);
+  }
+
   // ===================== 概览 ========================================================================================
 
   function issueText(issue: HealthIssue): string {
@@ -754,6 +836,12 @@
         return t.ruleEditor.overview.healthVersion(issue.version);
       case "orphanDefaultCodes":
         return t.ruleEditor.overview.healthOrphans(issue.count);
+      case "badS4Version":
+        return t.ruleEditor.overview.healthS4Version(issue.version);
+      case "badDomain":
+        return t.ruleEditor.overview.healthDomain(issue.dim);
+      case "badRelaxOrder":
+        return t.ruleEditor.overview.healthRelaxOrder;
     }
   }
 
@@ -773,13 +861,19 @@
         return "settings";
       case "orphanDefaultCodes":
         return "ethnics";
+      case "badS4Version":
+      case "badDomain":
+      case "badRelaxOrder":
+        return "codeDomains";
     }
   }
 
   const flowSteps = $derived(
     active === "standard2"
       ? t.ruleEditor.overview.flow2
-      : t.ruleEditor.overview.flow3,
+      : active === "standard3"
+        ? t.ruleEditor.overview.flow3
+        : t.ruleEditor.overview.flow4,
   );
 </script>
 
@@ -798,7 +892,7 @@
 
       <header class="rule-head">
         <div class="rule-heading">
-          <span class="rule-kicker">{t.ruleEditor.kicker(active === "standard2" ? 2 : 3, folders.length)}</span>
+          <span class="rule-kicker">{t.ruleEditor.kicker(standardNo, active === "standard4" ? s4Scale.total : folders.length)}</span>
           <div class="rule-title-row">
             <span class="rule-title">{t.ruleEditor.title}</span>
             <div class="seg3">
@@ -808,7 +902,7 @@
                   onclick={() => switchTo(name)}
                   disabled={saving}
                 >
-                  {name === "standard2" ? t.ruleEditor.std2Label : t.ruleEditor.std3Label}
+                  {standardLabel(name)}
                 </button>
               {/each}
             </div>
@@ -915,7 +1009,7 @@
                     {/if}
                   </div>
                   {#if issues.length === 0}
-                    <p class="health-ok-desc">{t.ruleEditor.overview.healthOkDesc}</p>
+                    <p class="health-ok-desc">{active === "standard4" ? t.ruleEditor.overview.healthOkDescS4 : t.ruleEditor.overview.healthOkDesc}</p>
                   {:else}
                     {#each issues as issue, i (i)}
                       <button class="health-row" onclick={() => (section = issueSection(issue))}>
@@ -1467,6 +1561,103 @@
                         <span>{t.ruleEditor.blocks.noSelection}</span>
                       </div>
                     {/if}
+                  </div>
+                </div>
+              {:else if section === "codeDomains" && s4}
+                <div class="s4-stack">
+                  <div class="setting-card">
+                    <div class="setting-row">
+                      <div>
+                        <div class="setting-title">{t.ruleEditor.codeDomains.versionLabel}</div>
+                        <p class="setting-desc">{t.ruleEditor.codeDomains.versionHint}</p>
+                      </div>
+                      <input
+                        class="s4-num"
+                        type="number"
+                        min="0"
+                        max="255"
+                        step="1"
+                        value={s4.Version}
+                        oninput={(e) => s4SetVersion(e.currentTarget.value)}
+                        aria-label={t.ruleEditor.codeDomains.versionLabel}
+                      />
+                    </div>
+                  </div>
+
+                  <div class="setting-card">
+                    <div class="setting-title">{t.ruleEditor.codeDomains.domainsTitle}</div>
+                    <p class="setting-desc">{t.ruleEditor.codeDomains.domainsDesc}</p>
+                    <div class="s4-axis-list">
+                      {#each CODE_DIMS as dim (dim)}
+                        {@const axis = s4.CodeDomains[dim]}
+                        <div class="s4-axis-row" class:bad={!s4AxisValid(axis)}>
+                          <span class="s4-axis-name">{t.ruleEditor.codeDomains.dimLabel(dim)}</span>
+                          <label class="s4-field">
+                            <span>{t.ruleEditor.codeDomains.firstLabel}</span>
+                            <input
+                              class="s4-num"
+                              type="number"
+                              min="0"
+                              max="255"
+                              step="1"
+                              value={axis.First}
+                              oninput={(e) => s4SetAxis(dim, "First", e.currentTarget.value)}
+                            />
+                          </label>
+                          <label class="s4-field">
+                            <span>{t.ruleEditor.codeDomains.countLabel}</span>
+                            <input
+                              class="s4-num"
+                              type="number"
+                              min="1"
+                              max="256"
+                              step="1"
+                              value={axis.Count}
+                              oninput={(e) => s4SetAxis(dim, "Count", e.currentTarget.value)}
+                            />
+                          </label>
+                          <span class="s4-range mono">
+                            {t.ruleEditor.codeDomains.rangeLabel(axis.First, axis.First + axis.Count - 1)}
+                          </span>
+                        </div>
+                      {/each}
+                    </div>
+                    <p class="setting-desc s4-scale">{t.ruleEditor.codeDomains.gridScale(s4Scale.total, s4Scale.leaves)}</p>
+                  </div>
+
+                  <div class="setting-card">
+                    <div class="setting-title">{t.ruleEditor.codeDomains.relaxTitle}</div>
+                    <p class="setting-desc">{t.ruleEditor.codeDomains.relaxDesc}</p>
+                    <div class="s4-relax-list">
+                      {#each s4.RelaxOrder as dim, i (dim)}
+                        <div class="s4-relax-row">
+                          <span class="s4-step">{t.ruleEditor.codeDomains.relaxStep(i + 1)}</span>
+                          <span class="s4-axis-name">{t.ruleEditor.codeDomains.dimLabel(dim)}</span>
+                          <button
+                            class="icon-btn"
+                            disabled={i === 0}
+                            onclick={() => moveRelax(i, -1)}
+                            use:tip={t.ruleEditor.codeDomains.moveUp}
+                            aria-label={t.ruleEditor.codeDomains.moveUp}
+                          >
+                            <Icon name="chevronUp" size={12} />
+                          </button>
+                          <button
+                            class="icon-btn"
+                            disabled={i === s4.RelaxOrder.length - 1}
+                            onclick={() => moveRelax(i, 1)}
+                            use:tip={t.ruleEditor.codeDomains.moveDown}
+                            aria-label={t.ruleEditor.codeDomains.moveDown}
+                          >
+                            <Icon name="chevronDown" size={12} />
+                          </button>
+                        </div>
+                      {/each}
+                      <div class="s4-relax-row s4-relax-end">
+                        <span class="s4-step">∞</span>
+                        <span class="s4-axis-name">{t.ruleEditor.codeDomains.relaxFullPool}</span>
+                      </div>
+                    </div>
                   </div>
                 </div>
               {:else if section === "settings" && s3}
@@ -2445,6 +2636,97 @@
   .source-editor:focus {
     border-color: var(--accent);
     box-shadow: 0 0 0 3px var(--focus-ring);
+  }
+
+  /* ===================== 标准四：码域与放宽顺序 =================================================================== */
+  .s4-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-4);
+  }
+  .s4-axis-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+    margin-top: var(--sp-3);
+  }
+  .s4-axis-row {
+    display: grid;
+    grid-template-columns: minmax(150px, 1fr) auto auto minmax(112px, auto);
+    align-items: center;
+    gap: var(--sp-3);
+    padding: var(--sp-2) var(--sp-3);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-md);
+    background: var(--bg-inset);
+  }
+  .s4-axis-row.bad {
+    border-color: var(--danger);
+    background: var(--danger-soft);
+  }
+  .s4-axis-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-semibold);
+    color: var(--text-2);
+  }
+  .s4-field {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-2);
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+    white-space: nowrap;
+  }
+  .s4-num {
+    width: 76px;
+    min-width: 0;
+  }
+  .s4-range {
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+    text-align: right;
+    white-space: nowrap;
+  }
+  .s4-relax-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+    margin-top: var(--sp-3);
+  }
+  .s4-relax-row {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-3);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-md);
+    background: var(--bg-inset);
+    font-size: var(--fs-sm);
+    color: var(--text-2);
+  }
+  .s4-relax-row .s4-axis-name {
+    flex: 1;
+  }
+  .s4-relax-row .icon-btn {
+    flex: none;
+  }
+  .s4-step {
+    flex: none;
+    min-width: 56px;
+    font-family: var(--mono);
+    font-size: var(--fs-xs);
+    color: var(--accent);
+  }
+  .s4-relax-end {
+    border-style: dashed;
+    color: var(--text-3);
+  }
+  .s4-scale {
+    margin-top: var(--sp-3);
   }
 
   @media (max-width: 900px) {

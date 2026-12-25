@@ -60,10 +60,10 @@ export const api = {
   readSnapshot: (xmlPath: string) => invoke<SnapshotInfo>('read_snapshot', { xmlPath }),
   // 快照预览分页查询：UID 筛选 + 只对当前页解析图片路径（imgDir 为当前展示组的头像包目录）。
   querySnapshot: (xmlPath: string) => invoke<SnapshotEntry[]>('query_snapshot', { xmlPath }),
-  // 读取标准规则文件（name ∈ standard2|standard3）。
-  readRuleFile: (name: 'standard2' | 'standard3') => invoke<string>('read_rule_file', { name }),
+  // 读取标准规则文件（name ∈ standard2|standard3|standard4）。
+  readRuleFile: (name: 'standard2' | 'standard3' | 'standard4') => invoke<string>('read_rule_file', { name }),
   // 保存标准规则文件（保存时后端先按该标准 schema 校验）。
-  saveRuleFile: (name: 'standard2' | 'standard3', content: string) => invoke<void>('save_rule_file', { name, content }),
+  saveRuleFile: (name: 'standard2' | 'standard3' | 'standard4', content: string) => invoke<void>('save_rule_file', { name, content }),
   // 读取国籍对照表（data/nationalities.json 的用户副本；缺失时返回出厂默认）。
   getNationalities: () => invoke<NationalityDoc>('get_nationalities'),
   // 保存国籍对照表：后端校验（码格式/语言归属/同语言全称唯一）后原子写盘并立即生效。

@@ -35,6 +35,13 @@
         : "",
   );
 
+  /** 缺失目录可能较多（标准三 126 条清单等），提示只列前几项，避免把确认框和状态行撑爆。
+   *  标准四按反向校验只列缺失的一级骨架（≤11 项），这段截断对它自然退化为全列。 */
+  function summarizeDirs(dirs: string[]): string {
+    const max = 8;
+    return dirs.length <= max ? dirs.join(", ") : `${dirs.slice(0, max).join(", ")} …`;
+  }
+
   // FM 状态点已随 .fm 控件简化为单按钮而移除：扫描结果统一由名单预览与就绪胶囊呈现。
 
   // 当前组一变就清掉上一次检查结论：effect 只读 snap.currentGroup，
@@ -208,7 +215,7 @@
   async function fixMissing() {
     if (!snap?.currentGroup || !integrity || integrity.missing.length === 0) return;
     const ok = await ask(
-      t.setup.missingDirsConfirm(integrity.standard, integrity.missing.length, integrity.missing.join(", ")),
+      t.setup.missingDirsConfirm(integrity.standard, integrity.missing.length, summarizeDirs(integrity.missing)),
       { title: t.setup.missingDirsTitle },
     );
     if (!ok) return;
@@ -470,7 +477,7 @@
               integrity.missing.length,
               integrity.found,
               integrity.expectedTotal,
-              integrity.missing.join(", "),
+              summarizeDirs(integrity.missing),
             )}
           </p>
         {:else}

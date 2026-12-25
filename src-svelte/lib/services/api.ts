@@ -50,7 +50,7 @@ export const api = {
   scanFmMemory: () => invoke<RtfScanResult>('scan_fm_memory'),
   // 静默探活头像包：只判定标准与目录完整性，不写日志/进度（就绪胶囊用）。
   probePack: (imgDir: string) => invoke<IntegrityResult>('probe_pack', { imgDir }),
-  // 打开标准规则目录（data/rules/）：编辑 standard2/standard3.json 后下次替换即生效。
+  // 打开标准规则目录（data/rules/）：编辑 standard2/standard3/standard4.json 后下次替换即生效。
   openRulesDir: () => invoke<void>('open_rules_dir'),
   // 预览指定存档（下拉浏览展示，不切换后端当前档/激活状态）。
   previewProfile: (name: string) => invoke<AppSnapshot>('preview_profile', { name }),
@@ -188,7 +188,9 @@ export const api = {
   // 按球员 UID + 模板渲染提示词（不发起生成），供生成前确认。
   previewPrompt: (uid: string, templateId: string) => invoke<RenderOutcome>('preview_prompt', { uid, templateId }),
   // 保存前取落点预览（`_generated` 基址 + 池/文件名），供弹窗确认或修改。
-  previewSaveTarget: (uid: string) => invoke<SaveTargetPreview>('preview_save_target', { uid }),
+  // imageId 可选：传了则后端按该图的画廊记录回查本次生成发色码，让预览落点与实际保存一致。
+  previewSaveTarget: (uid: string, imageId?: string | null) =>
+    invoke<SaveTargetPreview>('preview_save_target', { uid, imageId: imageId ?? null }),
   // 保存生成图并替换该球员头像；relTarget 为空 → 后端按球员所属池自动落点。
   // replaced 区分「真改了映射」与「只落盘」。
   // expectProfile/expectGroup = 弹窗确认时显示的作用域，后端在写锁内比对，不一致整单拒绝。

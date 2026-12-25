@@ -13,7 +13,7 @@
 //! 【登记】命令需带 #[tauri::command] 并在 lib.rs 的 invoke_handler 里登记，缺一即「命令未找到」。
 //! 命令函数名必须全 crate 唯一：宏按函数名导出包装器，重名会直接编译失败。
 use crate::face_mapper::{FaceMapper, Mode};
-use crate::facepack_scanner::{self, IntegrityResult, PackScan, PackSig};
+use crate::facepack_scanner::{self, IntegrityResult, PackScan, PackSig, GENERATED_DIR};
 use crate::image_ai::{self, gen_queue, Config};
 use crate::json_store;
 use crate::logger::{LogPage, LogSink, Logger};
@@ -518,7 +518,7 @@ pub fn validate_image_dirs(img_dir: String) -> Vec<String> {
     FACEPACK_DIRS.iter().filter(|d| !existing.contains(**d)).map(|d| d.to_string()).collect()
 }
 
-/// 「检查完整性」：按规则配置的 FolderList 识别头像包归属哪个标准，返回可补全的缺失目录与多余目录。
+/// 「检查完整性」：按规则配置的目录口径（FolderList / 码域）识别头像包归属哪个标准，返回可补全的缺失目录与多余目录。
 /// 判定逻辑在 facepack_scanner::check_integrity_progress。命令层只负责加载规则配置、把结果回传前端（IPC），并把核对进度发给状态栏。
 /// 采用 async 是因为平铺包顶层条目可达数万，同步执行会把界面重绘与进度事件一起堵住。
 #[tauri::command]
@@ -530,7 +530,7 @@ pub async fn check_integrity(
     let config = RuleConfig::load(&state.data_dir)?;
     // 进度以「头像包顶层条目」为单位（先列目录拿到分母再逐条核对），状态栏显示 n/total。
     let mut progress = TaskProgress::new(&app, "检查完整性");
-    let result = facepack_scanner::check_integrity_progress(&img_dir, &config.folder_lists(), &mut |done, total| {
+    let result = facepack_scanner::check_integrity_progress(&img_dir, &config.dir_specs(), &mut |done, total| {
         progress.report(done, total)
     });
     state.logger.info(
@@ -557,13 +557,22 @@ pub fn create_missing_dirs(img_dir: String, names: Vec<String>) -> Result<(), St
     Ok(())
 }
 
-/// 标准号的中文标注（写日志用）。目录数取自规则配置的 FolderList，不在这里硬编码。
+/// 标准号的中文标注（写日志用）。目录数取该标准口径的要求目录数，不在这里硬编码。
+/// 标准四按反向校验只要求一级骨架（11 个种族码目录），日志里同样报这个骨架数量。
 fn layout_label(standard: u8, config: &RuleConfig) -> String {
-    let dirs = |n: u8| config.folder_lists().into_iter().find(|(t, _)| *t == n).map(|(_, f)| f.len()).unwrap_or(0);
+    let dirs = |n: u8| {
+        config
+            .dir_specs()
+            .into_iter()
+            .find(|(t, _)| *t == n)
+            .map(|(_, s)| s.required().len())
+            .unwrap_or(0)
+    };
     match standard {
         1 => "标准一/图片直铺".to_string(),
         2 => format!("标准二/{} 目录", dirs(2)),
         3 => format!("标准三/{} 目录", dirs(3)),
+        4 => format!("标准四/{} 目录（四码分层）", dirs(4)),
         _ => "无法识别".to_string(),
     }
 }
@@ -598,7 +607,7 @@ pub async fn scan_images(app: AppHandle, state: State<'_, AppState>) -> Result<I
     let mut progress = TaskProgress::new(&app, "扫描头像");
     let t = Instant::now(); // 扫盘是替换流水线的最大单项开销，单独记一条供对比
     let (total, standard, scan) =
-        facepack_scanner::scan_and_total_progress(&img_dir, &config.folder_lists(), &mut |done, total| {
+        facepack_scanner::scan_and_total_progress(&img_dir, &config.dir_specs(), &mut |done, total| {
             progress.report(done, total)
         })?;
     let scan_elapsed = t.elapsed();
@@ -712,7 +721,7 @@ pub async fn scan_fm_memory(app: AppHandle, state: State<'_, AppState>) -> Resul
 #[tauri::command]
 pub fn probe_pack(state: State<'_, AppState>, img_dir: String) -> Result<IntegrityResult, String> {
     let config = RuleConfig::load(&state.data_dir)?;
-    Ok(facepack_scanner::check_integrity_progress(&img_dir, &config.folder_lists(), &mut |_, _| {}))
+    Ok(facepack_scanner::check_integrity_progress(&img_dir, &config.dir_specs(), &mut |_, _| {}))
 }
 
 
@@ -2176,6 +2185,21 @@ pub fn get_image_ai_state(state: State<'_, AppState>) -> Result<Config, String> 
     Ok(state.image.lock().unwrap().public_view())
 }
 
+/// 保存生图设置（当前承载生成图保存位置：模式 + 自定义目录）。
+/// 自定义目录 trim 后落盘；空串表示「另存到别处」仍用头像包内 `_generated`。
+/// 与 `save_provider` 共用 `image_ai.json` 写入路径（原子写 + 返回抹掉 Key 密文的全量配置）。
+#[tauri::command]
+pub fn save_image_settings(
+    state: State<'_, AppState>,
+    mut settings: image_ai::GenSettings,
+) -> Result<Config, String> {
+    settings.custom_save_dir = settings.custom_save_dir.trim().to_string();
+    let mut cfg = state.image.lock().unwrap();
+    cfg.settings = settings;
+    cfg.save_providers(&state.data_dir)?;
+    Ok(cfg.public_view())
+}
+
 /// 渲染 `{{变量|默认值}}` 模板文本（无数据源时全取默认值）；`missing` 非空表示存在既无默认值又无数据源的占位符。
 /// 入参用文本而非模板 ID：选中模板渲染一次、生成前对用户编辑后的文本再渲染一次，避免手工编辑被模板原文覆盖。
 #[tauri::command]
@@ -2202,8 +2226,19 @@ pub fn preview_prompt(
         .iter()
         .find(|t| t.id == template_id)
         .ok_or_else(|| format!("找不到提示词模板（{template_id}）"))?;
-    let vars = image_ai::build_vars(&rec, tpl);
-    Ok(image_ai::render(&tpl.body, &vars))
+    // 发色挑码以当前生效的标准四 CodeDomains.HairColor 为准（与存图目录第四段的校验同一码域）。
+    let hair_color_axis = RuleConfig::load(&state.data_dir)
+        .unwrap_or_else(|_| RuleConfig::builtin())
+        .standard4
+        .code_domains
+        .hair_color;
+    let (vars, hair_color_code) =
+        image_ai::build_vars_with_hair_color_axis(&rec, tpl, hair_color_axis);
+    let mut outcome = image_ai::render(&tpl.body, &vars);
+    // 发色未知时随机挑中的发色码随渲染结果回传：前端随生成请求带到后端 → 存入画廊记录 →
+    // 保存并替换/收尾自动替换按同一个码算 `_generated/<四码>` 目录，不另挑一次。
+    outcome.hair_color_code = hair_color_code;
+    Ok(outcome)
 }
 
 #[tauri::command]
@@ -2462,13 +2497,24 @@ fn count_existing(dir: &Path, uid: &str) -> usize {
         .unwrap_or(0)
 }
 
+/// 抽图池以词干（去扩展名）为唯一身份：目标词干已被同目录任意图片扩展名占用都算撞名。
+/// 只查 `.png` 会让已有 `.jpg/.jpeg` 与新写的 `.png` 共用一个词干（扫描时同名被折叠、互相遮蔽）。
+fn stem_taken(dir: &Path, stem: &str) -> bool {
+    ["png", "jpg", "jpeg"].iter().any(|ext| {
+        dir.join(format!("{stem}.{ext}")).exists()
+            || dir.join(format!("{stem}.{}", ext.to_ascii_uppercase())).exists()
+    })
+}
+
 /// 计算落盘目标：index 从「同 uid 已有数 + 1」起步，目标名已存在则继续递增。
 /// 不能指望 copy_atomic 拒绝覆盖（它是覆盖写）；模板不含 {index} 时递增也腾不出新名字，有限次后报错，而非静默覆盖旧图。
 fn next_free_target(gen_dir: &Path, pattern: &str, uid: &str) -> Result<PathBuf, String> {
     let mut index = count_existing(gen_dir, uid) + 1;
-    let mut target = gen_dir.join(format!("{}.png", expand_naming(pattern, uid, index)));
+    let mut stem = expand_naming(pattern, uid, index);
+    let mut target = gen_dir.join(format!("{stem}.png"));
     let mut tries = 0;
-    while target.is_file() {
+    // 同名（含 .jpg/.jpeg 同词干、同名目录）都算占用，提前避让比覆盖/写失败好。
+    while target.exists() || stem_taken(gen_dir, &stem) {
         if tries >= 32 {
             return Err(format!(
                 "目标文件已存在且命名模板无法自动避让（{}）：请给命名模板加上 {{index}}",
@@ -2476,7 +2522,8 @@ fn next_free_target(gen_dir: &Path, pattern: &str, uid: &str) -> Result<PathBuf,
             ));
         }
         index += 1;
-        target = gen_dir.join(format!("{}.png", expand_naming(pattern, uid, index)));
+        stem = expand_naming(pattern, uid, index);
+        target = gen_dir.join(format!("{stem}.png"));
         tries += 1;
     }
     Ok(target)
@@ -2484,7 +2531,8 @@ fn next_free_target(gen_dir: &Path, pattern: &str, uid: &str) -> Result<PathBuf,
 
 /// 生成图在头像包内的顶层目录名。生成区必须与正式池在目录上分开：
 /// 图一旦落进池目录就会被扫描收进抽图池，与原始素材再也分不出来。
-const GENERATED_DIR: &str = "_generated";
+/// 【常量定义在 facepack_scanner】判定层也要认这个名字（生成区不参与标准判定），
+/// 两处各写一份迟早会漂移，所以只在那边定义、这里引用。
 
 /// 多级池（config.xml 里 from 的目录部分，如 `WF/China`）逐段拼到 base 下；空池 = base 本身。
 fn join_pool(base: &Path, pool: &str) -> PathBuf {
@@ -2545,23 +2593,24 @@ fn normalize_rel_target(raw: &str) -> Result<String, String> {
 }
 
 /// 用户指定的文件名已存在时静默递增（`name_1.png`、`name_2.png`…），绝不覆盖旧图。
-/// 占用判定用 exists（同名目录也算）：copy 覆盖不了目录，提前避让比写到一半失败好。
+/// 占用判定用 exists（同名目录也算），并同时避开同词干的 `.jpg/.jpeg`（抽图池按词干识别）。
 /// 上限与命名模板避让同口径：撞满 32 个说明命名本身有问题，报错让用户改。
 fn unique_target(dir: &Path, stem: &str) -> Result<PathBuf, String> {
     let first = dir.join(format!("{stem}.png"));
-    if !first.exists() {
+    if !first.exists() && !stem_taken(dir, stem) {
         return Ok(first);
     }
     for n in 1..=32 {
-        let p = dir.join(format!("{stem}_{n}.png"));
-        if !p.exists() {
+        let cand = format!("{stem}_{n}");
+        let p = dir.join(format!("{cand}.png"));
+        if !p.exists() && !stem_taken(dir, &cand) {
             return Ok(p);
         }
     }
     Err(format!("同名文件过多，无法自动避让：{stem}.png（{}）", dir.display()))
 }
 
-/// 规划落点：`base` 恒为 `<包>/_generated`，返回「绝对路径 + 相对 base 的展示路径」。
+/// 规划落点：`base` 是当前保存位置设置的基目录，返回「绝对路径 + 相对 base 的展示路径」。
 /// 未给相对路径（弹窗默认值）时按「池 + 命名模板」生成；给了就按用户的走（同名静默递增）。
 /// 预览命令与保存命令共用这一份规划，弹窗里看到的位置就是实际写下去的位置。
 fn plan_save_target(
@@ -2597,6 +2646,36 @@ fn plan_save_target(
     }
 }
 
+/// 存图落点的基目录 + 池子目录：单张「保存并替换」、批量收尾自动替换与落点预览共用这一份口径。
+/// - `Formal`：标准四包且四码齐全 → `(<包>, <四码>)`；标准四但四码不全 → `(<包>/_generated, "")`
+///   （不写包根、不造非法码目录）；非标准四包 → 回落 `(<包>/_generated, <池>)`。
+/// - `Generated`（默认）：`custom_save_dir` 非空 → `(<自定义目录>, <池>)`；否则
+///   `(<包>/_generated, <池>)`（与既有行为逐字一致）。
+fn resolve_save_base(
+    img_dir: &Path,
+    settings: &image_ai::GenSettings,
+    std4_pack: bool,
+    four_code: Option<&str>,
+    fallback_pool: &str,
+) -> (PathBuf, String) {
+    if settings.save_mode == image_ai::SaveMode::Formal {
+        if std4_pack {
+            return match four_code.filter(|d| !d.is_empty()) {
+                Some(dir) => (img_dir.to_path_buf(), dir.to_string()),
+                None => (img_dir.join(GENERATED_DIR), String::new()),
+            };
+        }
+        return (img_dir.join(GENERATED_DIR), fallback_pool.to_string());
+    }
+    let custom = settings.custom_save_dir.trim();
+    let base = if custom.is_empty() {
+        img_dir.join(GENERATED_DIR)
+    } else {
+        PathBuf::from(custom)
+    };
+    (base, fallback_pool.to_string())
+}
+
 /// 在「国籍同名目录 → 种族目录」里取第一个包内真实存在的一级目录（与标准二的候选顺序一致）。
 /// 都不存在返回空串：宁可落 `_generated/` 根，也不凭空造一个池目录。
 fn pick_existing_pool(img_dir: &Path, primary_nat: &str, eth: &str) -> String {
@@ -2609,17 +2688,68 @@ fn pick_existing_pool(img_dir: &Path, primary_nat: &str, eth: &str) -> String {
     String::new()
 }
 
+/// 标准四四码目录（`种族码/肤色码/发长码/发色码`）：与抽图同一取码口径。
+/// 发色未知时用 `hair_color`（本次生成已记录的随机码）拼第四段；码不全/记录缺失返回 None。
+fn std4_code_dir_for(
+    state: &State<'_, AppState>,
+    uid: &str,
+    hair_color: Option<u8>,
+) -> Option<String> {
+    let rec = {
+        let variants = xml_parser::with_newgen_prefix_variants(uid);
+        let cache = state.rtf_cache.lock().unwrap();
+        cache.iter().find(|p| variants.contains(&p.uid)).cloned()
+    }?;
+    let cfg = RuleConfig::load(&state.data_dir).ok()?;
+    templates::standard4::code_dir_with_hair_color(&rec, &cfg.standard4.code_domains, hair_color)
+}
+
 /// 无映射球员的默认池：按名单里的国籍，经标准二的族裔规则（ethnics + code_rules）推出目录。
 /// 【为何复用标准二】它就是「名单国籍 → 头像包目录」的既有唯一口径；另写一套会让生成落点与
 /// 抽图归属分叉。只影响图放哪个子目录——from 由落点反推，不会写错映射。
-fn derive_pool(state: &State<'_, AppState>, img_dir: &str, uid: &str) -> String {
+/// 【标准四包另走四码】`std4_pack` 为真时落点改按 `种族码/肤色码/发长码/发色码`（与抽图规则同一函数
+/// `standard4::code_dir_with_hair_color`）；四码不全就落 `_generated` 根 —— 不把标准二的族裔目录名
+/// 塞进一个四码分层的包（那会造出包内根本没有的目录，图再也对不上任何码位）。
+/// `hair_color` 是本次生成已定下的发色码（名单发色未知时是提示词渲染随机挑中的那个）：
+/// 传入后提示词与目录共用同一个值，不会在落点阶段再随机一次。
+fn derive_pool(
+    state: &State<'_, AppState>,
+    img_dir: &str,
+    uid: &str,
+    std4_pack: bool,
+    hair_color: Option<u8>,
+) -> String {
     let variants = xml_parser::with_newgen_prefix_variants(uid);
     let rec = {
         let cache = state.rtf_cache.lock().unwrap();
         cache.iter().find(|p| variants.contains(&p.uid)).cloned()
     };
-    let Some(rec) = rec else { return String::new() };
     let Ok(cfg) = RuleConfig::load(&state.data_dir) else { return String::new() };
+    derive_pool_with(rec.as_ref(), img_dir, std4_pack, hair_color, &cfg)
+}
+
+/// `derive_pool` 的纯函数核心（去掉 State 依赖，便于单测覆盖标准四分支出）。
+/// 标准四：四码齐全 → 四码目录；缺码/记录缺失 → 空串（落 `_generated` 根）。
+/// 非标准四：按标准二族裔规则推出包内真实存在的目录。
+fn derive_pool_with(
+    rec: Option<&PlayerRecord>,
+    img_dir: &str,
+    std4_pack: bool,
+    hair_color: Option<u8>,
+    cfg: &RuleConfig,
+) -> String {
+    if std4_pack {
+        return rec
+            .and_then(|r| {
+                templates::standard4::code_dir_with_hair_color(
+                    r,
+                    &cfg.standard4.code_domains,
+                    hair_color,
+                )
+            })
+            .unwrap_or_default();
+    }
+    let Some(rec) = rec else { return String::new() };
     let s2 = &cfg.standard2;
     let Some(e1) = s2.ethnics.get(&rec.primary_nat) else { return String::new() };
     let e2 = if rec.sec_nat.is_empty() {
@@ -2634,7 +2764,20 @@ fn derive_pool(state: &State<'_, AppState>, img_dir: &str, uid: &str) -> String 
 /// 球员所属池 = 映射行 from 的目录部分（config.xml 口径）。
 /// 取数顺序：最近一次替换的映射缓存 → 本档本组快照 → 当前头像包的 live config.xml → 按国籍推导。
 /// 前三级都查不到（球员在这个包里本来就没有脸）才推导；全落空则返回空串，落 `_generated/` 根。
-fn resolve_pool(state: &State<'_, AppState>, uid: &str) -> String {
+/// `std4_pack`：当前包是否标准四（四码分层），只影响「推导」这一级的落点形态（见 `derive_pool`）。
+/// `hair_color`：本次生成已定下的发色码（标准四推导落点用，见 `derive_pool`）。
+fn resolve_pool(
+    state: &State<'_, AppState>,
+    uid: &str,
+    std4_pack: bool,
+    hair_color: Option<u8>,
+) -> String {
+    // 【标准四只认四码现算】不拿 config.xml 里的 from 当池：生成图保存后 from 是
+    // `_generated/3/12/2/7` 或 `3/12/2/7`，再拼 base 会叠出重复目录；发色未知时还必须用
+    // 本次生成记录的随机码（hair_color），不能靠历史映射。码不全返回空串（落基目录根）。
+    if std4_pack {
+        return std4_code_dir_for(state, uid, hair_color).unwrap_or_default();
+    }
     let variants = xml_parser::with_newgen_prefix_variants(uid);
     let mut mapping = {
         let cache = state.mapping_cache.lock().unwrap();
@@ -2677,14 +2820,45 @@ fn resolve_pool(state: &State<'_, AppState>, uid: &str) -> String {
     }
     if mapping.is_none() {
         if let Some(g) = cur_group.as_deref() {
-            return derive_pool(state, g, uid);
+            return derive_pool(state, g, uid, std4_pack, hair_color);
         }
     }
     mapping.map(|m| sanitize_pool(&m.ethnicity)).unwrap_or_default()
 }
 
-/// 「保存并替换」的回执。`replaced=false` = 图片已落进 `_generated/` 下的目标目录，但该 UID 在当前档的
-/// config.xml 里没有映射行，替换链路没改动任何东西 —— 前端据此提示「未替换」，不能报成功。
+/// 当前头像包是否按标准四（四码分层）组织。只影响「AI 存图默认落点」要不要按四码分层，
+/// 与抽图归属无关（抽图由 `templates::for_layout` 按同一个目录口径判定）。
+/// 【先缓存、再浅层探测】缓存命中（本次会话扫过该包）直接 classify，零磁盘开销；未命中走
+/// 「检查完整性」的浅层遍历 —— 它按各标准口径下沉（标准三 3 段、标准四四层码目录 + 一层），
+/// 足以判定归属，比全量扫盘便宜一个数量级。
+/// 【不要放进逐人循环】一次批量保存/预览只该调一次（见 run_auto_replace_batch）。
+fn pack_is_standard4(state: &State<'_, AppState>, img_dir: &str) -> bool {
+    let Ok(cfg) = RuleConfig::load(&state.data_dir) else { return false };
+    let cached = {
+        let guard = state.faces_cache.lock().unwrap();
+        guard
+            .as_ref()
+            .filter(|c| c.img_dir == img_dir)
+            .map(|c| c.scan.clone())
+    };
+    pack_is_standard4_with(img_dir, &cfg, cached.as_deref())
+}
+
+/// `pack_is_standard4` 的纯函数核心（去掉 State 依赖，便于单测覆盖标准四/Unknown 分支）。
+fn pack_is_standard4_with(img_dir: &str, cfg: &RuleConfig, cached: Option<&PackScan>) -> bool {
+    match cached {
+        Some(scan) => facepack_scanner::classify_scan(scan, &cfg.dir_specs()).standard() == 4,
+        None => {
+            facepack_scanner::check_integrity_progress(img_dir, &cfg.dir_specs(), &mut |_, _| {})
+                .standard
+                == 4
+        }
+    }
+}
+
+/// 「保存并替换」的回执。`replaced=false` = 图片已落进目标目录，但该 UID 在当前档的
+/// config.xml 里没有映射行（或落点在头像包外），替换链路没改动任何东西 —— 前端据此提示「未替换」，
+/// 不能报成功。
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveReplaceResult {
@@ -2692,9 +2866,10 @@ pub struct SaveReplaceResult {
     pub replaced: bool,
 }
 
-/// 「保存并替换」：把 .imgtmp 里的生成图落盘到 `<当前组>/_generated/<池>/`，再复用单人换脸链
+/// 「保存并替换」：把 .imgtmp 里的生成图落盘到保存位置设置指定的目录（默认
+/// `<当前组>/_generated/<池>/`；正式四段目录 / 自定义目录见 `resolve_save_base`），再复用单人换脸链
 /// （互斥检查/快照归位/改 config.xml/缓存同步）；映射表没有该 UID 时追加一条（insert_missing）。
-/// `rel_target` 是弹窗里确认过的相对路径（相对 `_generated`）；None/空 → 按球员所属池自动生成。
+/// `rel_target` 是弹窗里确认过的相对路径（相对当前模式的基目录）；None/空 → 按球员所属池自动生成。
 /// 【为什么是同步 fn】内部无 await 点。注意 Tauri 同步命令跑在主线程：这里只承接「单张手动保存」，
 /// 批量场景不走它——收尾替换由 auto_replace_batch_inner 一轮写完（见其注释）。
 #[tauri::command]
@@ -2718,23 +2893,39 @@ pub fn save_and_replace(
     };
     // ①.5 作用域校验（写锁内读当前档/组）：与弹窗确认时看到的那一份必须一致
     ensure_write_scope(&state, expect_profile.as_deref(), expect_group.as_deref())?;
-    // ② 短锁取生效配置里的命名模板（clone 一份字符串即放锁，锁内不做任何重活）。
-    let pattern = state.image.lock().unwrap().settings.naming_pattern.clone();
+    // ② 短锁取生效配置（命名模板 + 保存位置设置；clone 后即放锁，锁内不做任何重活）。
+    let (pattern, settings) = {
+        let cfg = state.image.lock().unwrap();
+        (cfg.settings.naming_pattern.clone(), cfg.settings.clone())
+    };
     // ③ 源文件：.imgtmp 按 image_id 找（扩展名不写死，见 find_tmp_image）。
     let src = find_tmp_image(&image_ai::tmp_dir(&state.data_dir), &image_id)?;
-    // ④ 当前组目录：生成图必须落进头像包，替换链路才能按「包内图片」解析
-    //    （parse_image_path_in_pack 会 canonicalize 后剥离组目录前缀，包外路径会被拒）。
+    // ④ 当前组目录：生成图必须落进头像包（或保存位置设置指定的自定义目录），替换链路才能按
+    //    「包内图片」解析（parse_image_path_in_pack 会 canonicalize 后剥离组目录前缀，包外路径会被拒）。
     let img_dir = {
         let pm = state.pm.lock().unwrap();
         pm.cur_group.clone().ok_or("请先关联头像包（当前没有选中组），再保存并替换")?
     };
-    // ⑤ 落点：`_generated` 下按「球员所属池」分层（用户可在弹窗里改这一段相对路径）。
-    //    用户的路径优先：给了就不再解析池，避免为一次保存去读整份快照。
-    let base = Path::new(&img_dir).join(GENERATED_DIR);
-    let pool = match rel_target.as_deref().map(str::trim) {
-        Some(r) if !r.is_empty() => String::new(),
-        _ => resolve_pool(&state, &uid),
+    // ⑤ 落点：由保存位置设置统一决定（默认 `_generated/<池>`；正式四段目录写进抽图池；
+    //    自定义目录写所选目录）。用户弹窗里改过的相对路径优先，基目录仍按同一设置来。
+    let std4_pack = pack_is_standard4(&state, &img_dir);
+    // 本次生成定下的发色码（发色未知时提示词渲染挑的那个）：按图 id 从画廊记录回查，
+    // 与落点预览同一来源，保证实际落盘目录与提示词发色一致。
+    let hair = image_ai::hair_color_code_for(&state.data_dir, &image_id);
+    let four_code = std4_pack.then(|| std4_code_dir_for(&state, &uid, hair)).flatten();
+    let fallback_pool = if std4_pack {
+        // 标准四只走四码现算（不拿历史映射当池）；码不全时为空串（落基目录根）。
+        four_code.clone().unwrap_or_default()
+    } else {
+        resolve_pool(&state, &uid, false, hair)
     };
+    let (base, pool) = resolve_save_base(
+        Path::new(&img_dir),
+        &settings,
+        std4_pack,
+        four_code.as_deref(),
+        &fallback_pool,
+    );
     let (target, _) = plan_save_target(&base, &pool, &pattern, &uid, rel_target.as_deref())?;
     let target_dir = target.parent().unwrap_or(base.as_path());
     std::fs::create_dir_all(target_dir)
@@ -2749,13 +2940,21 @@ pub fn save_and_replace(
     //    以为换上了，回头在名单/快照预览里找不到新头像（replaced=false 由前端换成警告文案）。
     let target_str = target.to_string_lossy().to_string();
     let logger = state.logger.clone();
+    // 落点在头像包外（例如自定义保存目录）：文件已安全落盘，但映射只能指向包内文件，
+    // 因此跳过单人换脸链并按 replaced=false 回报，不把「没写映射」伪装成成功。
+    let in_pack = xml_parser::parse_image_path_in_pack(&img_dir, &target_str).is_some();
     // 生成图允许「当前包还没有这名球员的映射」：insert_missing=true 时追加一行。
-    let replaced = replace_single_face_impl(&state, uid.clone(), target_str.clone(), save_backup, true)?;
+    let replaced = if in_pack {
+        replace_single_face_impl(&state, uid.clone(), target_str.clone(), save_backup, true)?
+    } else {
+        logger.warn("image_ai", format!("保存并替换未写映射：落点不在头像包内（{target_str}）"));
+        false
+    };
     let bytes = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
     if replaced {
         logger.info("image_ai", format!("保存并替换完成：{uid} → {target_str}（{bytes} 字节）"));
     } else {
-        logger.warn("image_ai", format!("图片已保存但未能写入映射（config.xml 缺失或结构异常）：{uid}（{target_str}）"));
+        logger.warn("image_ai", format!("图片已保存但未能写入映射（config.xml 缺失或结构异常，或落点在头像包外）：{uid}（{target_str}）"));
     }
     Ok(SaveReplaceResult {
         image: image_ai::GenImage {
@@ -2814,14 +3013,18 @@ pub struct AutoReplaceSummary {
 /// 批次启动时固化的替换作用域：收尾替换只写这份档/组的文件，运行中切档/切组不影响本批
 /// （队列条目本就绑定入队时的工作区；这也是把替换从前端逐张 IPC 挪到后端的原因之一——
 /// 前端只能读「当前」作用域，收尾积压时读到谁全看运气）。
+/// `save_settings` 同样在启动时固化：批量生成期间改保存位置不会让同一批的落点前后不一致。
 struct AutoReplaceScope {
     img_dir: String,
     snap: PathBuf,
     save_backup: bool,
+    save_settings: image_ai::GenSettings,
 }
 
-/// 本批里「成功出图」的条目：返回 (uid, 第一张图 id)，按 batch_ids 顺序。
+/// 本批里「成功出图」的条目：返回 (uid, 第一张图 id, 本次生成定下的发色码)，按 batch_ids 顺序。
 /// 失败/取消条目不替换；成功条目取第一张图（config.xml 一人一行，n>1 的其余图留画廊）。
+/// `hair_color_code` 取条目请求里随提示词渲染带下来的值：发色未知时提示词与落盘目录共用它，
+/// 收尾替换不会另挑一次颜色。
 /// 【同一球员在本批出现多次 → 只留一条】队列是人手动勾出来的，同一 UID 可能被入队两次。
 /// 若照样逐条落盘，两张图会各占一个文件名，而映射只有一行（后写者胜）——先落的那张就没有
 /// 任何映射指向它，永远留在 `_generated/` 里成为孤儿。这里按最后一次的出图合成一条并留痕。
@@ -2832,10 +3035,10 @@ fn successful_batch_images(
     queue: &Mutex<gen_queue::QueueState>,
     batch_ids: &[String],
     logger: &impl LogSink,
-) -> Vec<(String, String)> {
+) -> Vec<(String, String, Option<u8>)> {
     let (out, dup) = {
         let q = queue.lock().unwrap();
-        let mut out: Vec<(String, String)> = Vec::with_capacity(batch_ids.len());
+        let mut out: Vec<(String, String, Option<u8>)> = Vec::with_capacity(batch_ids.len());
         // uid → out 中的下标（借用 q，故只在锁作用域内存在）
         let mut seen: HashMap<&str, usize> = HashMap::with_capacity(batch_ids.len());
         let mut dup = 0usize;
@@ -2845,14 +3048,17 @@ fn successful_batch_images(
                 continue;
             }
             let image = e.images[0].id.clone();
+            let hair = e.req.hair_color_code;
             match seen.get(e.uid.as_str()) {
                 Some(&i) => {
-                    out[i].1 = image; // 同一球员更晚的那条：覆盖出图，位置留在首次出现处
+                    // 同一球员更晚的那条：覆盖出图与发色码，位置留在首次出现处
+                    out[i].1 = image;
+                    out[i].2 = hair;
                     dup += 1;
                 }
                 None => {
                     seen.insert(e.uid.as_str(), out.len());
-                    out.push((e.uid.clone(), image));
+                    out.push((e.uid.clone(), image, hair));
                 }
             }
         }
@@ -2871,20 +3077,20 @@ fn successful_batch_images(
 
 /// 批次自动替换的主体：入参全部显式（不走 State），单测直接钉行为。
 /// 【执行时机】run_queue 全部收尾后调用**一次**：本批成功条目（含取消后仍在跑、自然收尾的那部分）
-/// 逐张落盘 `_generated/<池>/`（每张一个文件，无可合并），随后**一轮**完成 config.xml 的
-/// 改写、备份与快照同步。
+/// 逐张落盘到保存位置设置指定的目录（默认 `_generated/<池>/`；每张一个文件，无可合并），随后
+/// **一轮**完成 config.xml 的改写、备份与快照同步。
 /// 【为什么不是逐张走 save_and_replace】单张链每张都要「快照恢复 → 整读 → 备份 → 整写 → 快照回写」
 /// （见 replace_single_face_impl），且 save_and_replace 是同步命令跑在主线程；批量 100 张 × 10 MB
 /// 量级 config.xml 即数 GB I/O 加主线程长卡顿，备份轮转只留 `BACKUP_KEEP` 份还会把批次前状态挤掉
 /// ——整批不可回滚。
-/// pool_of：uid → 所属池（生产 = resolve_pool；测试传替身）。
+/// dest_of：(uid, 本次生成发色码) → (基目录, 池子目录)（生产 = `resolve_save_base`；测试传替身）。
 fn auto_replace_batch_inner(
     queue: &Mutex<gen_queue::QueueState>,
     batch_ids: &[String],
     scope: &AutoReplaceScope,
     data_dir: &Path,
     pattern: &str,
-    pool_of: &dyn Fn(&str) -> String,
+    dest_of: &dyn Fn(&str, Option<u8>) -> (PathBuf, String),
     mapping_cache: &Mutex<Vec<MappingEntry>>,
     snapshot_cache: &Mutex<Option<SnapshotCache>>,
     logger: &impl LogSink,
@@ -2897,14 +3103,13 @@ fn auto_replace_batch_inner(
         return summary;
     }
     let img_dir = Path::new(&scope.img_dir);
-    let base = img_dir.join(GENERATED_DIR);
     // ① 逐张落盘：失败逐条计数并跳过，不拖累整批（与单张链同一口径：画廊记录失败只告警）。
     let mut mappings: Vec<(String, String, String)> = Vec::with_capacity(picked.len());
-    for (uid, image_id) in &picked {
+    for (uid, image_id, hair_color) in &picked {
         let uid = uid.trim().to_string();
-        let saved: Result<(String, String), String> = (|| {
+        let saved: Result<Option<(String, String)>, String> = (|| {
             let src = find_tmp_image(&image_ai::tmp_dir(data_dir), image_id)?;
-            let pool = pool_of(&uid);
+            let (base, pool) = dest_of(&uid, *hair_color);
             let (target, _) = plan_save_target(&base, &pool, pattern, &uid, None)?;
             let target_dir = target.parent().unwrap_or(base.as_path());
             std::fs::create_dir_all(target_dir)
@@ -2914,12 +3119,17 @@ fn auto_replace_batch_inner(
                 logger.warn("image_ai", format!("保存落点写入画廊记录失败（{image_id}）: {e}"));
             }
             // 映射的 from = 落点相对包根的目录 + 文件名（与单张链 replace_single_face_impl 同一推导）。
+            // 落点在包外（自定义目录）时返回 None：图已安全落盘，但不能写映射。
             let target_str = target.to_string_lossy().to_string();
-            xml_parser::parse_image_path_in_pack(&scope.img_dir, &target_str)
-                .ok_or_else(|| format!("落点不在头像包内（{target_str}）"))
+            Ok(xml_parser::parse_image_path_in_pack(&scope.img_dir, &target_str))
         })();
         match saved {
-            Ok((pack, image)) => mappings.push((uid, pack, image)),
+            Ok(Some((pack, image))) => mappings.push((uid, pack, image)),
+            Ok(None) => {
+                // 图已落盘但不在头像包内：按「未写入」计，不混进落盘失败。
+                summary.missed += 1;
+                logger.warn("image_ai", format!("自动替换未写映射：落点不在头像包内（{uid}）"));
+            }
             Err(e) => {
                 summary.failed += 1;
                 logger.warn("image_ai", format!("自动替换落盘失败（{uid}）：{e}"));
@@ -3114,21 +3324,34 @@ fn run_auto_replace_batch(
         return AutoReplaceSummary { total, applied: 0, missed: total, failed: 0 };
     };
     let pattern = state.image.lock().unwrap().settings.naming_pattern.clone();
+    // 标准四判定整批只算一次：逐人算会为同一份目录结构重复扫盘。
+    let std4_pack = pack_is_standard4(state, &scope.img_dir);
+    let img_dir = Path::new(&scope.img_dir);
+    let settings = scope.save_settings.clone();
     auto_replace_batch_inner(
         &state.queue,
         &batch_ids,
         &scope,
         &state.data_dir,
         &pattern,
-        &|uid: &str| resolve_pool(state, uid),
+        &|uid: &str, hair: Option<u8>| {
+            let four_code = if std4_pack { std4_code_dir_for(state, uid, hair) } else { None };
+            let fallback = if std4_pack {
+                four_code.clone().unwrap_or_default()
+            } else {
+                resolve_pool(state, uid, false, hair)
+            };
+            resolve_save_base(img_dir, &settings, std4_pack, four_code.as_deref(), &fallback)
+        },
         &state.mapping_cache,
         &state.snapshot_cache,
         &*state.logger,
     )
 }
 
-/// 「保存并替换」的落点预览：`base` = `<当前组>/_generated` 的绝对路径，`rel` = 相对 base 的可编辑部分
-/// （球员所属池 + 命名模板展开，已做同名避让）。前端把两段拼起来展示，用户只改 rel。
+/// 「保存并替换」的落点预览：`base` = 当前保存位置设置的基目录（默认 `<当前组>/_generated`；
+/// 正式四段目录为头像包根；自定义目录为所选目录），`rel` = 相对 base 的可编辑部分
+/// （球员所属池/四码目录 + 命名模板展开，已做同名避让）。前端把两段拼起来展示，用户只改 rel。
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveTargetPreview {
@@ -3141,7 +3364,11 @@ pub struct SaveTargetPreview {
 }
 
 #[tauri::command]
-pub fn preview_save_target(state: State<'_, AppState>, uid: String) -> Result<SaveTargetPreview, String> {
+pub fn preview_save_target(
+    state: State<'_, AppState>,
+    uid: String,
+    image_id: Option<String>,
+) -> Result<SaveTargetPreview, String> {
     let uid = uid.trim().to_string();
     let (img_dir, cur_profile) = {
         let pm = state.pm.lock().unwrap();
@@ -3151,9 +3378,29 @@ pub fn preview_save_target(state: State<'_, AppState>, uid: String) -> Result<Sa
             .ok_or("请先关联头像包（当前没有选中组），再保存并替换")?;
         (group, pm.cur_prf.clone())
     };
-    let pattern = state.image.lock().unwrap().settings.naming_pattern.clone();
-    let base = Path::new(&img_dir).join(GENERATED_DIR);
-    let pool = resolve_pool(&state, &uid);
+    let (pattern, settings) = {
+        let cfg = state.image.lock().unwrap();
+        (cfg.settings.naming_pattern.clone(), cfg.settings.clone())
+    };
+    // 传了 image_id 就按这张图的画廊记录回查「本次生成发色码」，让预览落点与
+    // 实际保存（save_and_replace）用同一个码；没传（旧调用/无图上下文）回退 None。
+    let hair = image_id
+        .as_deref()
+        .and_then(|id| image_ai::hair_color_code_for(&state.data_dir, id));
+    let std4_pack = pack_is_standard4(&state, &img_dir);
+    let four_code = std4_pack.then(|| std4_code_dir_for(&state, &uid, hair)).flatten();
+    let fallback_pool = if std4_pack {
+        four_code.clone().unwrap_or_default()
+    } else {
+        resolve_pool(&state, &uid, false, hair)
+    };
+    let (base, pool) = resolve_save_base(
+        Path::new(&img_dir),
+        &settings,
+        std4_pack,
+        four_code.as_deref(),
+        &fallback_pool,
+    );
     let (_, rel) = plan_save_target(&base, &pool, &pattern, &uid, None)?;
     // 分隔符统一成 "/"：前端把 base 与可编辑的 rel 直接拼起来展示，混用两种分隔符会读起来很别扭。
     Ok(SaveTargetPreview {
@@ -3301,16 +3548,22 @@ pub async fn start_queue(
         };
         // 快照缺失不再拦启动：生成与写表是两件事，不该让「还没做过替换」的用户连图都生成不了。
         // 这里只提前留痕，让人在开跑前就从日志知道这批不会写表；收尾时
-        // apply_auto_replace_mappings 按「未写入」计数并说明原因，图片仍在 _generated/ 与画廊里。
+        // apply_auto_replace_mappings 按「未写入」计数并说明原因，图片仍在目标目录与画廊里。
         if !snap.is_file() {
             log::warn!(
                 target: "image_ai",
                 "本档在当前头像包还没有存档快照（{}），本批收尾的自动替换无法写入 config.xml；\
-                 图照常生成并保存进头像包的 _generated 目录，先执行一次替换后再生成的批次即可自动写入",
+                 图照常生成并保存进头像包的目标目录（默认 _generated），先执行一次替换后再生成的批次即可自动写入",
                 snap.display()
             );
         }
-        Some(AutoReplaceScope { img_dir, snap, save_backup: save_backup.unwrap_or(false) })
+        Some(AutoReplaceScope {
+            img_dir,
+            snap,
+            save_backup: save_backup.unwrap_or(false),
+            // 保存位置设置随作用域在启动时固化：批量生成途中改设置不影响本批落点。
+            save_settings: cfg.settings.clone(),
+        })
     } else {
         None
     };
@@ -3703,6 +3956,193 @@ mod tests {
     }
 
     #[test]
+    fn resolve_save_base_covers_generated_formal_custom_and_fallbacks() {
+        // 主题：保存位置设置 → 基目录/池子目录的唯一口径（默认保持既有行为）。
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = tmp.path().join("pack");
+        let mut s = image_ai::GenSettings::default();
+        assert_eq!(s.save_mode, image_ai::SaveMode::Generated);
+        assert!(s.custom_save_dir.is_empty());
+        // 默认（另存到别处 + 未设自定义目录）：_generated + 池（当前行为）。
+        let (base, pool) = resolve_save_base(&pack, &s, true, Some("3/12/2/7"), "3/12/2/7");
+        assert_eq!(base, pack.join("_generated"));
+        assert_eq!(pool, "3/12/2/7");
+        // 另存到别处 + 自定义目录：基目录换成用户目录，池子目录保持同一口径。
+        s.custom_save_dir = "D:/ai-out".into();
+        let (base, pool) = resolve_save_base(&pack, &s, true, Some("3/12/2/7"), "3/12/2/7");
+        assert_eq!(base, PathBuf::from("D:/ai-out"));
+        assert_eq!(pool, "3/12/2/7");
+        // 正式四段目录：标准四 + 四码齐全 → 包根 + 四码（直接进抽图池）。
+        s.save_mode = image_ai::SaveMode::Formal;
+        s.custom_save_dir = String::new();
+        let (base, pool) = resolve_save_base(&pack, &s, true, Some("3/12/2/7"), "ignored");
+        assert_eq!(base, pack);
+        assert_eq!(pool, "3/12/2/7");
+        // 码不全：回落到 _generated 根，不往包根或非法码目录写。
+        let (base, pool) = resolve_save_base(&pack, &s, true, None, "");
+        assert_eq!(base, pack.join("_generated"));
+        assert_eq!(pool, "");
+        // 非标准四：没有四段目录，回落 _generated + 原池口径。
+        let (base, pool) = resolve_save_base(&pack, &s, false, None, "MENA");
+        assert_eq!(base, pack.join("_generated"));
+        assert_eq!(pool, "MENA");
+    }
+
+    #[test]
+    fn derive_pool_standard4_branches_and_pack_detection() {
+        // 主题：L9 —— derive_pool 标准四分支（四码齐全 / 缺肤色 / 发色 1 且 hair_color=None）
+        // 与 pack_is_standard4 的标准四/Unknown 判定（缓存与浅层探测两条路径）。
+        use crate::rtf_scanner::{DetailedInfo, PersonKind};
+        let cfg = RuleConfig::builtin();
+        let rec = |eth: &str, skin: Option<&str>, hair: &str, color: &str| PlayerRecord {
+            uid: "r-1".into(),
+            primary_nat: "ESP".into(),
+            sec_nat: String::new(),
+            name: "T".into(),
+            hair_length: hair.into(),
+            hair_color: color.into(),
+            ethnicity_code: eth.into(),
+            kind: PersonKind::PlayerMale,
+            detailed: skin.map(|s| DetailedInfo { skin_code: s.into(), ..Default::default() }),
+        };
+        let img_dir = tempfile::tempdir().unwrap();
+        let root = img_dir.path().to_str().unwrap();
+        // ① 四码齐全 → 四码目录
+        let full = rec("3", Some("12"), "2", "7");
+        assert_eq!(derive_pool_with(Some(&full), root, true, None, &cfg), "3/12/2/7");
+        // ② 缺肤色（基础名单）→ 空串（落 _generated 根）
+        let no_skin = rec("3", None, "2", "7");
+        assert_eq!(derive_pool_with(Some(&no_skin), root, true, None, &cfg), "");
+        // ③ 发色 1（未知）且 hair_color=None → 四码目录照常，第四段为随机合法发色码 2–19
+        let unknown = rec("3", Some("12"), "2", "1");
+        let dir = derive_pool_with(Some(&unknown), root, true, None, &cfg);
+        let seg: Vec<&str> = dir.split('/').collect();
+        assert_eq!(&seg[..3], ["3", "12", "2"], "缺发色码仍应拼前三段：{dir}");
+        let code: u8 = seg[3].parse().unwrap();
+        assert!((2..=19).contains(&code), "随机发色码应在可生成码域内，实际 {code}");
+        // 显式传入提示词选中的发色码 → 第四段就是该码（不再随机）
+        assert_eq!(
+            derive_pool_with(Some(&unknown), root, true, Some(9), &cfg),
+            "3/12/2/9"
+        );
+        // 记录缺失 → 空串
+        assert_eq!(derive_pool_with(None, root, true, None, &cfg), "");
+
+        // ④ pack_is_standard4：标准四包（缓存 classify / 浅层完整性探测都认）与 Unknown 包都不误判。
+        let std4 = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(std4.path().join("3/12/2/7")).unwrap();
+        std::fs::write(std4.path().join("3/12/2/7/a1.png"), b"png").unwrap();
+        let std4_root = std4.path().to_str().unwrap();
+        let scan = facepack_scanner::scan_pack(std4_root).unwrap();
+        assert!(pack_is_standard4_with(std4_root, &cfg, Some(&scan)));
+        assert!(pack_is_standard4_with(std4_root, &cfg, None));
+
+        let unknown = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(unknown.path().join("African")).unwrap();
+        std::fs::create_dir_all(unknown.path().join("China")).unwrap();
+        let unknown_root = unknown.path().to_str().unwrap();
+        let scan = facepack_scanner::scan_pack(unknown_root).unwrap();
+        assert!(!pack_is_standard4_with(unknown_root, &cfg, Some(&scan)));
+        assert!(!pack_is_standard4_with(unknown_root, &cfg, None));
+    }
+
+    #[test]
+    fn formal_four_code_plan_avoids_existing_files() {
+        // 主题：正式四段目录落点 + 同名避让（自动命名与弹窗手改路径都不覆盖旧图）。
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = tmp.path().join("pack");
+        let dir = pack.join("3/12/2/7");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("u1_1.png"), b"old").unwrap();
+        // 自动路径：已有 u1_1 → 递增到 u1_2。
+        let (target, rel) = plan_save_target(&pack, "3/12/2/7", "{uid}_{index}", "u1", None).unwrap();
+        assert_eq!(target, dir.join("u1_2.png"));
+        assert_eq!(rel, "3/12/2/7/u1_2.png");
+        // 弹窗手改路径撞名：追加 _1，旧文件逐字节保留。
+        let (target, rel) = plan_save_target(
+            &pack,
+            "3/12/2/7",
+            "{uid}_{index}",
+            "u1",
+            Some("3/12/2/7/u1_1.png"),
+        )
+        .unwrap();
+        assert_eq!(target, dir.join("u1_1_1.png"));
+        assert_eq!(rel, "3/12/2/7/u1_1_1.png");
+        assert_eq!(std::fs::read(dir.join("u1_1.png")).unwrap(), b"old");
+        // 同词干的 .jpg 也占名字：抽图池按词干识别，不能新写一个同 stem 的 .png 造成重复收集。
+        std::fs::write(dir.join("u2_1.jpg"), b"jpg").unwrap();
+        let (target, rel) = plan_save_target(
+            &pack,
+            "3/12/2/7",
+            "{uid}_{index}",
+            "u2",
+            Some("3/12/2/7/u2_1.png"),
+        )
+        .unwrap();
+        assert_eq!(target, dir.join("u2_1_1.png"));
+        assert_eq!(rel, "3/12/2/7/u2_1_1.png");
+    }
+
+    #[test]
+    fn auto_replace_batch_inner_formal_dest_writes_pool_dir_and_maps_it() {
+        // 主题：批量收尾走同一保存位置口径 —— 正式四段目录落盘、映射 from 为四码路径，
+        // 且不再额外写一份 `_generated`（不重复收集）。
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        let img = dir.path().join("pack");
+        std::fs::create_dir_all(img.join("3/12/2/7")).unwrap();
+        std::fs::create_dir_all(image_ai::tmp_dir(&data_dir)).unwrap();
+        xml_parser::write_xml(
+            &[MappingEntry {
+                uid: "r-2000472001".into(),
+                ethnicity: "3/12/2/7".into(),
+                image: "old1".into(),
+            }],
+            &img,
+            false,
+        )
+        .unwrap();
+        let snap = dir.path().join("snap.xml");
+        std::fs::copy(img.join("config.xml"), &snap).unwrap();
+        std::fs::write(image_ai::tmp_dir(&data_dir).join("img1.png"), b"png").unwrap();
+        let mut q = QueueState::default();
+        q.entries = vec![QueueEntry {
+            id: "q1".into(),
+            status: QueueStatus::Success,
+            images: vec![image_ai::GenImage { id: "img1".into(), path: String::new(), bytes: 1 }],
+            ..queue_entry("r-2000472001", "甲")
+        }];
+        let queue = Mutex::new(q);
+        let scope = AutoReplaceScope {
+            img_dir: img.to_string_lossy().to_string(),
+            snap: snap.clone(),
+            save_backup: false,
+            save_settings: image_ai::GenSettings::default(),
+        };
+        let mapping_cache: Mutex<Vec<MappingEntry>> = Mutex::new(Vec::new());
+        let snapshot_cache: Mutex<Option<SnapshotCache>> = Mutex::new(None);
+        let (logger, _rx) = ChannelLogger::channel();
+        let summary = auto_replace_batch_inner(
+            &queue,
+            &["q1".to_string()],
+            &scope,
+            &data_dir,
+            "{uid}_{index}",
+            &|_, _| (img.clone(), "3/12/2/7".to_string()),
+            &mapping_cache,
+            &snapshot_cache,
+            &logger,
+        );
+        assert_eq!(summary, AutoReplaceSummary { total: 1, applied: 1, missed: 0, failed: 0 });
+        assert!(img.join("3/12/2/7/r-2000472001_1.png").is_file());
+        assert!(!img.join("_generated").exists(), "正式目录模式不得再写一份 _generated");
+        let parsed = xml_parser::parse_xml(&img.join("config.xml")).unwrap();
+        assert_eq!(parsed["r-2000472001"].ethnicity, "3/12/2/7");
+        assert_eq!(parsed["r-2000472001"].image, "r-2000472001_1");
+    }
+
+    #[test]
     fn pick_existing_pool_prefers_nationality_dir_then_ethnicity() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
@@ -3884,6 +4324,7 @@ mod tests {
             img_dir: img.to_string_lossy().to_string(),
             snap: snap.clone(),
             save_backup: true,
+            save_settings: image_ai::GenSettings::default(),
         };
         let mapping_cache: Mutex<Vec<MappingEntry>> = Mutex::new(Vec::new());
         let snapshot_cache: Mutex<Option<SnapshotCache>> = Mutex::new(Some(SnapshotCache {
@@ -3891,13 +4332,14 @@ mod tests {
             entries: Vec::new(),
         }));
         let (logger, _rx) = ChannelLogger::channel();
+        let gen_base = img.join("_generated");
         let summary = auto_replace_batch_inner(
             &queue,
             &["q1".to_string(), "q2".to_string(), "q3".to_string(), "q4".to_string()],
             &scope,
             &data_dir,
             "{uid}_{index}",
-            &|_| "PoolX".to_string(),
+            &|_, _| (gen_base.clone(), "PoolX".to_string()),
             &mapping_cache,
             &snapshot_cache,
             &logger,
@@ -3945,6 +4387,7 @@ mod tests {
             img_dir: img.to_string_lossy().to_string(),
             snap: dir.path().join("snap.xml"),
             save_backup: true,
+            save_settings: image_ai::GenSettings::default(),
         };
         let mut q = QueueState::default();
         q.entries = vec![mk_failed("q1")];
@@ -3958,7 +4401,7 @@ mod tests {
             &scope,
             dir.path(),
             "{uid}_{index}",
-            &|_| String::new(),
+            &|_, _| (img.join("_generated"), String::new()),
             &mapping_cache,
             &snapshot_cache,
             &logger,
@@ -4007,17 +4450,19 @@ mod tests {
             img_dir: img.to_string_lossy().to_string(),
             snap: missing_snap.clone(),
             save_backup: true,
+            save_settings: image_ai::GenSettings::default(),
         };
         let mapping_cache: Mutex<Vec<MappingEntry>> = Mutex::new(Vec::new());
         let snapshot_cache: Mutex<Option<SnapshotCache>> = Mutex::new(None);
         let (logger, _rx) = ChannelLogger::channel();
+        let gen_base = img.join("_generated");
         let summary = auto_replace_batch_inner(
             &queue,
             &["q1".to_string()],
             &scope,
             &data_dir,
             "{uid}_{index}",
-            &|_| "PoolX".to_string(),
+            &|_, _| (gen_base.clone(), "PoolX".to_string()),
             &mapping_cache,
             &snapshot_cache,
             &logger,
@@ -4187,8 +4632,10 @@ mod tests {
             ..queue_entry(uid, uid)
         };
         let mut q = QueueState::default();
+        let mut q1 = mk("q1", "r-2000472001", QueueStatus::Success, &["img1", "img1b"]);
+        q1.req.hair_color_code = Some(7); // 提示词渲染定下的发色码随条目带出
         q.entries = vec![
-            mk("q1", "r-2000472001", QueueStatus::Success, &["img1", "img1b"]),
+            q1,
             mk("q2", "r-2000472002", QueueStatus::Failed, &[]),
             mk("q3", "r-2000472003", QueueStatus::Success, &[]), // 成功但没图
             mk("q9", "r-2000472009", QueueStatus::Success, &["img9"]), // 上一轮遗留
@@ -4198,8 +4645,8 @@ mod tests {
         let (logger, _rx) = ChannelLogger::channel();
         assert_eq!(
             successful_batch_images(&queue, &batch, &logger),
-            vec![("r-2000472001".to_string(), "img1".to_string())],
-            "只算本批成功出图的；一人取第一张"
+            vec![("r-2000472001".to_string(), "img1".to_string(), Some(7))],
+            "只算本批成功出图的；一人取第一张；发色码随条目带上供落点共用"
         );
     }
 
@@ -4213,10 +4660,14 @@ mod tests {
             ..queue_entry(uid, uid)
         };
         let mut q = QueueState::default();
+        let mut q1 = mk("q1", "r-2000472001", "img1");
+        q1.req.hair_color_code = Some(3);
+        let mut q3 = mk("q3", "r-2000472001", "img1b"); // 同一 UID 的第二次出图
+        q3.req.hair_color_code = Some(9);
         q.entries = vec![
-            mk("q1", "r-2000472001", "img1"),
+            q1,
             mk("q2", "r-2000472002", "img2"),
-            mk("q3", "r-2000472001", "img1b"), // 同一 UID 的第二次出图
+            q3,
         ];
         let queue = Mutex::new(q);
         let batch: Vec<String> = ["q1", "q2", "q3"].iter().map(|s| s.to_string()).collect();
@@ -4224,8 +4675,9 @@ mod tests {
         assert_eq!(
             successful_batch_images(&queue, &batch, &logger),
             vec![
-                ("r-2000472001".to_string(), "img1b".to_string()), // 位置留在首次出现处，出图取最后一次
-                ("r-2000472002".to_string(), "img2".to_string()),
+                // 位置留在首次出现处，出图与发色码都取最后一次
+                ("r-2000472001".to_string(), "img1b".to_string(), Some(9)),
+                ("r-2000472002".to_string(), "img2".to_string(), None),
             ]
         );
         let logs: Vec<crate::logger::LogLine> = log_rx.try_iter().collect();

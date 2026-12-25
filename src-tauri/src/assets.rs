@@ -14,6 +14,9 @@ use std::sync::LazyLock;
 pub const STANDARD2_RAW: &str = include_str!("../assets/standard2.json");
 /// 标准三（细分目录）规则的出厂默认：FolderList + Ethnics + DefaultCodes + 族群映射规则块 + Fallback。
 pub const STANDARD3_RAW: &str = include_str!("../assets/standard3.json");
+/// 标准四（四码分层目录）规则的出厂默认：CodeDomains（四维码域）+ RelaxOrder（放宽顺序）。
+/// 目录清单不在这里：形状由码域现算（见 `templates::standard4` 模块头）。
+pub const STANDARD4_RAW: &str = include_str!("../assets/standard4.json");
 /// AI 文生图出厂服务商与设置（image_ai::Config::builtin 解析；首次启动导出 data/image_ai.json）。
 pub const IMAGE_AI_RAW: &str = include_str!("../assets/image_ai.json");
 /// AI 文生图出厂提示词模板（含码值映射 codes 与随机词库 pools，导出 data/prompts/templates.json）。

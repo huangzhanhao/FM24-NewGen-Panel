@@ -161,7 +161,7 @@ const zhCN = {
     xmlPlaceholder: "存档快照尚未生成（执行替换后生成）",
     noGroupHint: "请先关联头像包目录",
     checkIntegrityBtn: "检查完整性",
-    checkIntegrityHint: "按规则 json 的 FolderList 识别头像包归属哪个标准",
+    checkIntegrityHint: "按规则 json 的目录口径（FolderList 清单或码域网格）识别头像包归属哪个标准",
     scanImagesBtn: "扫描头像",
     scanImagesHint: "扫描头像包并缓存图片索引（结果写入日志）",
     selectRtfBtn: "选择RTF",
@@ -194,7 +194,9 @@ const zhCN = {
     noGroupGuide: "先在左侧「头像包（组）」关联一个头像包目录，或点击已有组。",
     tpl1Complete: "标准一：图片直铺，无种族子目录",
     tplComplete: (standard: number, total: number) =>
-      `标准${standard}：${total} 个配置目录齐全`,
+      standard === 4
+        ? "标准4：一级骨架（族群码目录）齐全"
+        : `标准${standard}：${total} 个配置目录齐全`,
     integrityOk: (label: string) => `✓ 头像包结构完整（${label}）`,
     extraDirsNote: (n: number) =>
       n > 0 ? `另含 ${n} 个未配置目录（不参与抽图）` : "",
@@ -211,7 +213,7 @@ const zhCN = {
     missingDirsConfirm: (standard: number, count: number, list: string) =>
       `标准${standard} 缺少 ${count} 个目录：\n${list}\n\n自动创建？`,
     integrityUnknown:
-      "⚠ 无法识别头像包结构：子目录与任何标准的 FolderList 清单都不构成包含关系，替换时将把包内全部图片随机分配；也可在「规则配置」中调整标准目录清单。",
+      "⚠ 无法识别头像包结构：子目录与任何标准的目录口径（清单或码域网格）都不构成包含关系，替换时将把包内全部图片随机分配；也可在「规则配置」中调整标准目录规则。",
     // 完整性状态胶囊的短文案（详情仍用上方 integrityFixable / integrityUnknown 长句）
     pillMissingDirs: (missing: number, found: number, total: number) =>
       `缺少 ${missing} 个目录（已有 ${found}/${total}）`,
@@ -1221,7 +1223,7 @@ const zhTW: Dict = {
     xmlPlaceholder: "存檔快照尚未產生（執行替換後產生）",
     noGroupHint: "請先關聯頭像包目錄",
     checkIntegrityBtn: "檢查完整性",
-    checkIntegrityHint: "按規則 json 的 FolderList 識別頭像包歸屬哪個標準",
+    checkIntegrityHint: "按規則 json 的目錄口徑（FolderList 清單或碼域網格）識別頭像包歸屬哪個標準",
     scanImagesBtn: "掃描頭像",
     scanImagesHint: "掃描頭像包並快取圖片索引（結果寫入日誌）",
     selectRtfBtn: "選擇RTF",
@@ -1253,7 +1255,9 @@ const zhTW: Dict = {
     noGroupGuide: "先在左側「頭像包（組）」關聯一個頭像包目錄，或點選已有組。",
     tpl1Complete: "標準一：圖片直鋪，無種族子目錄",
     tplComplete: (standard: number, total: number) =>
-      `標準${standard}：${total} 個配置目錄齊全`,
+      standard === 4
+        ? "標準4：一級骨架（族群碼目錄）齊全"
+        : `標準${standard}：${total} 個配置目錄齊全`,
     integrityOk: (label: string) => `✓ 頭像包結構完整（${label}）`,
     extraDirsNote: (n: number) =>
       n > 0 ? `另含 ${n} 個未配置目錄（不參與抽圖）` : "",
@@ -1270,7 +1274,7 @@ const zhTW: Dict = {
     missingDirsConfirm: (standard: number, count: number, list: string) =>
       `標準${standard} 缺少 ${count} 個目錄：\n${list}\n\n自動建立？`,
     integrityUnknown:
-      "⚠ 無法識別頭像包結構：子目錄與任何標準的 FolderList 清單都不構成包含關係，替換時將把包內全部圖片隨機分配；也可在「規則配置」中調整標準目錄清單。",
+      "⚠ 無法識別頭像包結構：子目錄與任何標準的目錄口徑（清單或碼域網格）都不構成包含關係，替換時將把包內全部圖片隨機分配；也可在「規則配置」中調整標準目錄規則。",
     // 完整性状态胶囊的短文案（详情仍用上方 integrityFixable / integrityUnknown 长句）
     pillMissingDirs: (missing: number, found: number, total: number) =>
       `缺少 ${missing} 個目錄（已有 ${found}/${total}）`,
@@ -2280,7 +2284,7 @@ const en: Dict = {
     noGroupHint: "Link a facepack directory first",
     checkIntegrityBtn: "Check integrity",
     checkIntegrityHint:
-      "Identify which standard the facepack belongs to via the FolderList in the rules JSON",
+      "Identify which standard the facepack belongs to via the directory rules in the JSON (FolderList lists or code grids)",
     scanImagesBtn: "Scan faces",
     scanImagesHint:
       "Scan the facepack and cache the image index (result written to the log)",
@@ -2320,7 +2324,9 @@ const en: Dict = {
       'Link a facepack directory under "Facepacks (groups)" on the left, or click an existing group.',
     tpl1Complete: "Standard 1: images placed flat, no ethnicity subdirectories",
     tplComplete: (standard: number, total: number) =>
-      `Standard ${standard}: all ${total} config directories present`,
+      standard === 4
+        ? "Standard 4: first-level skeleton (ethnicity-code directories) complete"
+        : `Standard ${standard}: all ${total} config directories present`,
     integrityOk: (label: string) => `✓ Facepack structure intact (${label})`,
     extraDirsNote: (n: number) =>
       n > 0 ? `Also includes ${n} unconfigured directories (excluded from drawing)` : "",
@@ -2337,7 +2343,7 @@ const en: Dict = {
     missingDirsConfirm: (standard: number, count: number, list: string) =>
       `Standard ${standard} is missing ${count} directories:\n${list}\n\nCreate them automatically?`,
     integrityUnknown:
-      "⚠ Cannot identify the facepack structure: the subdirectories do not form a containment relationship with any standard's FolderList. Replacement will distribute all images in the pack at random; you can also adjust the standard directory list in Rule settings.",
+      "⚠ Cannot identify the facepack structure: the subdirectories do not form a containment relationship with any standard's directory rules (lists or code grids). Replacement will distribute all images in the pack at random; you can also adjust the standard directory rules in Rule settings.",
     // 完整性状态胶囊的短文案（详情仍用上方 integrityFixable / integrityUnknown 长句）
     pillMissingDirs: (missing: number, found: number, total: number) =>
       `${missing} directories missing (${found}/${total} present)`,

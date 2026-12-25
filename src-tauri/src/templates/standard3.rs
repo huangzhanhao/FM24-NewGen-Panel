@@ -1340,7 +1340,7 @@ mod tests {
         // ① 一级目录 65 个：62 个男球员族裔目录 + Staff + WF + Scandinavian（真实包同款）。
         // 清单里的 `WF/*` 与 `Staff/*/*` 是一级目录的**子/孙**目录，不出现在一级目录名里。
         assert_eq!(scan.faces_map.len(), 65);
-        let refs: Vec<_> = rcfg.folder_lists().iter().map(|(t, f)| (*t, *f)).collect();
+        let refs = rcfg.dir_specs();
         let layout = crate::facepack_scanner::classify_scan(&scan, &refs);
         // 清单 126 条（62 男球员 + 32 WF + 18 男职员 + 14 女职员）全在 → 判标准三完整包；
         // 多出的 Scandinavian 不在任何清单里，不影响判定。

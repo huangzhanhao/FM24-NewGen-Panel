@@ -42,8 +42,9 @@ export interface IntegrityResult {
   standard: number;
   status: 'complete' | 'fixable' | 'unknown';
   missing: string[];
-  extra: string[];   // 包内多出、未在标准 FolderList 配置的目录（不参与抽图）
+  extra: string[];   // 包内多出、结构外的目录（标准二/三含嵌套项；不参与抽图）
   found: number;
+  /** 该标准要求的目录总数（标准二 14 / 标准三 126 / 标准四一级骨架 11，不再用 26631） */
   expectedTotal: number;
 }
 
@@ -257,6 +258,9 @@ export interface GenRequest {
   club?: string | null;
   /** 提示词模板 id（随请求带入写入画廊记录；未选模板时缺省 null）。 */
   templateId?: string | null;
+  /** 本次生成定下的发色码（`RenderOutcome.hairColorCode` 原样带回；发色未知时提示词与
+   *  存图目录共用它，发色已知/未随机时为 null）。后端据此写入画廊记录。 */
+  hairColorCode?: number | null;
   /** 调用方式：'async' = 想走异步（后端仍按模型 supportsAsync 再门控一遍）；null/缺省 = 同步。 */
   callMode?: string | null;
   /** 万相智能改写开关（null/缺省 = 按官方默认 true）。 */
@@ -283,6 +287,9 @@ export interface RenderOutcome {
   missing: string[];
   /** 用了模板默认值兜底的键：不拦生成，只作低强度提示（这些说法不是名单里的事实）。 */
   defaulted: string[];
+  /** 发色未知（hair_color=1）时为本次生成随机挑中的合法发色码（1 不作为可生成颜色）。
+   *  一次生成内只挑一次：随 GenRequest 带到后端写入画廊记录，存图目录第四段用同一个值。 */
+  hairColorCode?: number | null;
 }
 
 export interface GenImage { id: string; path: string; bytes: number; }
@@ -324,6 +331,8 @@ export interface GalleryRecord {
   id: string; ts: string;
   uid?: string | null; name?: string | null;
   model: string; prompt: string; negativePrompt: string; templateId: string;
+  /** 本次生成定下的发色码（发色未知时随机挑中；老记录/未随机为 null）。 */
+  hairColorCode?: number | null;
   /** 「另存为 / 保存并替换」落盘的绝对路径；从未保存过为 null。 */
   savedPath?: string | null;
   /** 保存落点的文件名（含扩展名，如 `2002046242_1.png`）；从未保存过为 null。 */

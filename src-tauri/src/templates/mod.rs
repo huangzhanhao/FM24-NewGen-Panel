@@ -13,14 +13,16 @@
 //! 【扩展点】新增标准：①`assets/standardN.json` ②`templates/standardN.rs`
 //! （自带 schema + validate + 规则 + 单测，只 import 本文件的 trait 与机械工具）
 //! ③`assets.rs` 加 `STANDARD{N}_RAW` ④本文件登记（RuleConfig 字段 / builtin / load /
-//! ensure_user_files / folder_lists / rule_files / for_layout 分支 / IMPLEMENTED_STANDARDS）
-//! ⑤前端 `api.ts` + `RuleEditor.svelte` + `text.ts` 各加一项。判定层零改动。
+//! ensure_user_files / dir_specs / rule_files / for_layout 分支 / IMPLEMENTED_STANDARDS）
+//! ⑤前端 `api.ts` + `RuleEditor.svelte` + `text.ts` 各加一项。
+//! 判定层**不需要**改：`facepack_scanner` 只认 `DirSpec`（名单式或码域网格式）这层接口。
 pub(crate) mod standard1;
 pub(crate) mod standard2;
 pub(crate) mod standard3;
+pub(crate) mod standard4;
 pub(crate) mod unknown;
 
-use crate::facepack_scanner::{PackLayout, PackScan};
+use crate::facepack_scanner::{DirSpec, PackLayout, PackScan};
 use crate::json_store::{self, LoadError};
 use crate::rtf_scanner::PlayerRecord;
 use rand::RngExt;
@@ -29,7 +31,7 @@ use std::path::{Path, PathBuf};
 
 /// 当前已实现抽图规则的标准号；replace_flow 据此拦截清单外的标准。
 /// 标准一（平铺）与空包/无法识别布局不走 `PackLayout::Standard`，不经过此拦截。
-pub const IMPLEMENTED_STANDARDS: [u8; 2] = [2, 3];
+pub const IMPLEMENTED_STANDARDS: [u8; 3] = [2, 3, 4];
 
 /// 一次抽图结果：图片相对头像包根的目录（"" = 根，多级 "子目录/孙目录"）+ 文件词干。
 /// 写 config.xml 时 dir + stem 经 record_from 拼成 from。
@@ -86,6 +88,8 @@ pub struct RuleConfig {
     pub standard2: standard2::Standard2Config,
     /// 标准三（细分目录）规则
     pub standard3: standard3::Standard3Config,
+    /// 标准四（四码分层目录）规则
+    pub standard4: standard4::Standard4Config,
 }
 
 /// 可编辑规则文件的登记表项：命令层只查这张表，不再按标准号写 match。
@@ -103,20 +107,28 @@ pub struct RuleFile {
 impl RuleConfig {
     /// 内置出厂默认（编译期内嵌 assets/standardN.json）。
     pub fn builtin() -> Self {
+        let mut s4: standard4::Standard4Config =
+            serde_json::from_str(crate::assets::STANDARD4_RAW)
+                .expect("内置 standard4.json 格式错误");
+        // 标准四的目录形状由码域现算（json 里没有清单），读入后必须刷一次。
+        s4.normalize();
         RuleConfig {
             standard2: serde_json::from_str(crate::assets::STANDARD2_RAW)
                 .expect("内置 standard2.json 格式错误"),
             standard3: serde_json::from_str(crate::assets::STANDARD3_RAW)
                 .expect("内置 standard3.json 格式错误"),
+            standard4: s4,
         }
     }
 
-    /// 参与目录判定的标准 (标准号, FolderList)，按标准号升序。
-    /// 顺序即判定真源：`classify` 先命中先赢，故两份清单交集必须为空（`validate_registry` 守卫）。
-    pub fn folder_lists(&self) -> Vec<(u8, &Vec<String>)> {
+    /// 参与目录判定与完整性核算的标准口径，按标准号升序。
+    /// 顺序即判定真源：`classify` 先命中先赢，故各口径交集必须为空（`validate_registry` 守卫）。
+    /// 标准二/三是「名单即结构」，标准四是「码域网格」（两万多个叶子不物化，见 `facepack_scanner::CodeGrid`）。
+    pub fn dir_specs(&self) -> Vec<(u8, DirSpec<'_>)> {
         vec![
-            (2, &self.standard2.folder_list),
-            (3, &self.standard3.folder_list),
+            (2, DirSpec::Listed(&self.standard2.folder_list)),
+            (3, DirSpec::Listed(&self.standard3.folder_list)),
+            (4, DirSpec::Grid(self.standard4.grid())),
         ]
     }
 
@@ -147,35 +159,72 @@ impl RuleConfig {
         cfg.standard3
             .validate()
             .map_err(|e| format!("标准三规则无效：{}（{e}）", s3.display()))?;
+        let s4 = dir.join("standard4.json");
+        match json_store::load::<standard4::Standard4Config>(&s4) {
+            Ok(mut user) => {
+                // 目录形状由码域现算（json 里没有清单），换掉配置后必须重刷。
+                user.normalize();
+                cfg.standard4 = user;
+            }
+            Err(LoadError::Missing) => {} // 无用户文件 → 内置默认
+            Err(LoadError::Corrupt(e)) => {
+                return Err(format!("标准四规则文件无法解析：{}（{e}）", s4.display()))
+            }
+        }
+        cfg.standard4
+            .validate()
+            .map_err(|e| format!("标准四规则无效：{}（{e}）", s4.display()))?;
         validate_registry(&cfg)?;
         Ok(cfg)
     }
 }
 
-/// 标准间登记冲突守卫：任意两份 FolderList 交集必须为空。
+/// 标准间登记冲突守卫：任意两份口径的「自有目录名」交集必须为空。
 /// 【为什么查交集而非「互不包含」】classify 先命中先赢，互不包含拦不住部分交叉：
 /// 共享目录会让「只用这几个目录的包」被判给登记在前的标准，整包用错模型且全程无报错
 /// （新增标准时最易踩中，设计文档标准二.md §5 本就要求交集为 0）。
-/// 空清单跳过（空集是任何集合的子集，属退化情形）。
+/// 空口径跳过（空集是任何集合的子集，属退化情形）。
+/// 【标准四网格与 Listed 的深层交叉】Grid 的 `declared_names()` 只取一级目录名（两万多个码位
+/// 全量展开没有意义），但 Listed 条目可能落在网格的二/三级（如 standard3.json 写 `"3/12"`）——
+/// 这类条目会被登记在前的 Listed 子集轮吃掉。因此再对每个 Listed 条目做一次 `grid.accepts`，
+/// 命中即报冲突（与一级交集检查互补）。
 pub fn validate_registry(cfg: &RuleConfig) -> Result<(), String> {
-    let lists = cfg.folder_lists();
-    for i in 0..lists.len() {
-        for j in (i + 1)..lists.len() {
-            let (na, fa) = lists[i];
-            let (nb, fb) = lists[j];
-            if fa.is_empty() || fb.is_empty() {
+    let specs = cfg.dir_specs();
+    for i in 0..specs.len() {
+        for j in (i + 1)..specs.len() {
+            let (na, sa) = &specs[i];
+            let (nb, sb) = &specs[j];
+            let a: BTreeSet<String> = sa.declared_names().into_iter().collect();
+            let b: BTreeSet<String> = sb.declared_names().into_iter().collect();
+            if a.is_empty() || b.is_empty() {
                 continue;
             }
-            let a: BTreeSet<&str> = fa.iter().map(String::as_str).collect();
-            let b: BTreeSet<&str> = fb.iter().map(String::as_str).collect();
-            let shared: Vec<&str> = a.intersection(&b).copied().collect();
+            let shared: Vec<&String> = a.intersection(&b).collect();
             if !shared.is_empty() {
-                let head: Vec<&str> = shared.iter().copied().take(5).collect();
+                let head: Vec<&str> = shared.iter().take(5).map(|s| s.as_str()).collect();
                 return Err(format!(
                     "标准{na} 与 标准{nb} 的目录清单有 {n} 个共同目录（如 {eg}），\
                      只用这些目录的包会被判给登记在前的那个标准；请改 data/rules 下的 \
-                     standard{na}.json / standard{nb}.json，让两份 FolderList 交集为 0",
+                     standard{na}.json / standard{nb}.json，让两份目录口径交集为 0",
                     n = shared.len(),
+                    eg = head.join(", "),
+                ));
+            }
+            // Listed 条目落在码域网格内（任意层级）→ 冲突：会被先登记的 Listed 子集轮抢走。
+            let listed_grid_hits: Vec<&String> = match (sa, sb) {
+                (DirSpec::Listed(l), DirSpec::Grid(g))
+                | (DirSpec::Grid(g), DirSpec::Listed(l)) => {
+                    l.iter().filter(|d| g.accepts(d)).collect()
+                }
+                _ => Vec::new(),
+            };
+            if !listed_grid_hits.is_empty() {
+                let head: Vec<&str> = listed_grid_hits.iter().take(5).map(|s| s.as_str()).collect();
+                return Err(format!(
+                    "标准{na} 与 标准{nb} 的目录口径有 {n} 个共同目录（如 {eg}）：\
+                     Listed 条目落在码域网格内，会被登记在前的标准抢走；请改 data/rules 下的 \
+                     standard{na}.json / standard{nb}.json，让两份目录口径交集为 0",
+                    n = listed_grid_hits.len(),
                     eg = head.join(", "),
                 ));
             }
@@ -186,7 +235,11 @@ pub fn validate_registry(cfg: &RuleConfig) -> Result<(), String> {
 
 /// 可编辑规则文件登记表（命令层唯一查询入口）。新增标准在此加一项即可。
 pub fn rule_files() -> Vec<RuleFile> {
-    vec![standard2::rule_file(), standard3::rule_file()]
+    vec![
+        standard2::rule_file(),
+        standard3::rule_file(),
+        standard4::rule_file(),
+    ]
 }
 
 /// 首次运行导出用户可编辑的规则文件（已存在不覆盖，避免冲掉用户修改）。
@@ -196,11 +249,15 @@ pub fn ensure_user_files(data_dir: &Path) -> Result<(), String> {
     let cfg = RuleConfig::builtin();
     let s2 = dir.join("standard2.json");
     let s3 = dir.join("standard3.json");
+    let s4 = dir.join("standard4.json");
     if !s2.is_file() {
         json_store::save(&s2, &cfg.standard2)?;
     }
     if !s3.is_file() {
         json_store::save(&s3, &cfg.standard3)?;
+    }
+    if !s4.is_file() {
+        json_store::save(&s4, &cfg.standard4)?;
     }
     Ok(())
 }
@@ -220,6 +277,10 @@ pub fn for_layout(layout: PackLayout, scan: &PackScan, config: &RuleConfig) -> B
             3 => Box::new(standard3::Standard3Rule::new(
                 &scan.recursive_pools,
                 &config.standard3,
+            )),
+            4 => Box::new(standard4::Standard4Rule::new(
+                &scan.recursive_pools,
+                &config.standard4,
             )),
             // 未实现标准号已被 replace_flow 拦截；防御性返回永不命中的空规则。
             _ => Box::new(standard1::Standard1Rule::new(&BTreeSet::new())),
@@ -282,35 +343,39 @@ fn refill_into(pool: &mut Vec<String>, dealt: Vec<String>) {
 /// 【为什么不能复用 flat】flat 会越过 FolderList 抽到 `WF/*`（45,006 张）与 `Staff/*`、
 /// `Scandinavian`、包根图 —— 男球员可能拿到女职员/女足头像。NG 实测 172,494 条映射
 /// **从不越过 FolderList**：94 个池的使用次数全部落在 `{q, q+1}`，越过清单的映射 0 条。
+/// 【为什么遍历 allowed 而不是 pools】`allowed` 通常远小于整池（标准四池子是标准三的几百倍）；
+/// `allowed` 是 BTreeSet（有序），按它遍历并按目录查 pools，抽样顺序与「遍历 pools 再滤 allowed」逐字相同。
 /// `allowed` 内一张不剩（含"只剩已发牌但该目录不在 allowed 内"）⇒ None。
-fn pick_from_dirs(
+fn pick_from_dirs<S: AsRef<str> + Ord>(
     pools: &mut Pools,
     dealt: &mut BTreeMap<String, Vec<String>>,
-    allowed: &BTreeSet<String>,
+    allowed: &BTreeSet<S>,
     duplicates: bool,
 ) -> Option<PickedImage> {
     if !duplicates {
         // 先把 allowed 内已发完的目录洗回来，否则这一轮它们一张都贡献不了。
-        for (dir, pool) in pools.iter_mut() {
-            if pool.is_empty() && allowed.contains(dir) {
-                refill_into(pool, dealt.remove(dir).unwrap_or_default());
+        for dir in allowed {
+            let dir = dir.as_ref();
+            if let Some(pool) = pools.get_mut(dir) {
+                if pool.is_empty() {
+                    refill_into(pool, dealt.remove(dir).unwrap_or_default());
+                }
             }
         }
     }
-    let total: usize = pools
+    let total: usize = allowed
         .iter()
-        .filter(|(d, _)| allowed.contains(*d))
-        .map(|(_, p)| p.len())
+        .filter_map(|d| pools.get(d.as_ref()))
+        .map(|p| p.len())
         .sum();
     if total == 0 {
         return None;
     }
     let idx = rand::rng().random_range(0..total);
     let mut passed = 0usize;
-    for (dir, pool) in pools.iter_mut() {
-        if !allowed.contains(dir) {
-            continue;
-        }
+    for dir in allowed {
+        let dir = dir.as_ref();
+        let Some(pool) = pools.get_mut(dir) else { continue };
         if idx < passed + pool.len() {
             let i = idx - passed;
             // 下标直取 O(1)；禁重复就地 swap_remove 摘除，并记进已发牌堆。
@@ -320,16 +385,51 @@ fn pick_from_dirs(
                 pool.swap_remove(i)
             };
             if !duplicates {
-                dealt.entry(dir.clone()).or_default().push(stem.clone());
+                dealt.entry(dir.to_string()).or_default().push(stem.clone());
             }
-            return Some(PickedImage {
-                dir: dir.clone(),
-                stem,
-            });
+            return Some(PickedImage { dir: dir.to_string(), stem });
         }
         passed += pool.len();
     }
     None // total > 0 时上面必然 return，这里只为穷尽分支
+}
+
+/// 从**全部**池目录取图（标准四「四维全自由」全池层用）：不构造 allowed 集合、不 clone 目录名，
+/// 直接按 `pools`（BTreeMap，有序）遍历；抽样顺序与 `pick_from_dirs` 传全目录集合时一致。
+fn pick_from_all_dirs(
+    pools: &mut Pools,
+    dealt: &mut BTreeMap<String, Vec<String>>,
+    duplicates: bool,
+) -> Option<PickedImage> {
+    if !duplicates {
+        for (dir, pool) in pools.iter_mut() {
+            if pool.is_empty() {
+                refill_into(pool, dealt.remove(dir).unwrap_or_default());
+            }
+        }
+    }
+    let total: usize = pools.values().map(|p| p.len()).sum();
+    if total == 0 {
+        return None;
+    }
+    let idx = rand::rng().random_range(0..total);
+    let mut passed = 0usize;
+    for (dir, pool) in pools.iter_mut() {
+        if idx < passed + pool.len() {
+            let i = idx - passed;
+            let stem = if duplicates {
+                pool[i].clone()
+            } else {
+                pool.swap_remove(i)
+            };
+            if !duplicates {
+                dealt.entry(dir.clone()).or_default().push(stem.clone());
+            }
+            return Some(PickedImage { dir: dir.clone(), stem });
+        }
+        passed += pool.len();
+    }
+    None
 }
 
 /// 从多级池中全局随机取一张（展平计数按下标取，有序池保证可复现）。
@@ -398,11 +498,7 @@ mod tests {
             scan.faces_map.len(),
             t.elapsed()
         );
-        let refs: Vec<_> = config
-            .folder_lists()
-            .iter()
-            .map(|(t, f)| (*t, *f))
-            .collect();
+        let refs = config.dir_specs();
         let layout = crate::facepack_scanner::classify_scan(&scan, &refs);
         eprintln!("判定：{layout:?}");
         assert!(
@@ -564,6 +660,28 @@ mod tests {
         assert_eq!(cfg.standard3.fallback, standard3::Fallback::Random);
         // 内置默认必须通过自身的结构校验。
         cfg.standard3.validate().unwrap();
+        // 标准四：四维码域（种族 0–10 / 肤色 0–19 / 发长 0–5 / 发色 1–19）+ 逐级放宽顺序。
+        // 目录清单已取消：形状由码域现算（见 standard4 模块头），规模 26631 个目录、25080 个叶子；
+        // all_dirs 实测 26631 条是「目录形状/规模」而非完整性基准（完整性基准另按反向校验取一级骨架），
+        // 发色槽位 1 保留在网格内。
+        assert_eq!(cfg.standard4.version, 1);
+        assert_eq!(cfg.standard4.code_domains.ethnicity, standard4::CodeAxis { first: 0, count: 11 });
+        assert_eq!(cfg.standard4.code_domains.skin, standard4::CodeAxis { first: 0, count: 20 });
+        assert_eq!(cfg.standard4.code_domains.hair_length, standard4::CodeAxis { first: 0, count: 6 });
+        assert_eq!(cfg.standard4.code_domains.hair_color, standard4::CodeAxis { first: 1, count: 19 });
+        assert_eq!(cfg.standard4.grid().all_dirs().len(), 26631);
+        assert_eq!(
+            cfg.standard4.relax_order,
+            vec![
+                standard4::CodeDim::HairColor,
+                standard4::CodeDim::HairLength,
+                standard4::CodeDim::Skin,
+                standard4::CodeDim::Ethnicity
+            ]
+        );
+        assert_eq!(cfg.standard4.dir_scale(), (26631, 25080));
+        assert!(cfg.standard4.grid().accepts("3/12/2/7"));
+        cfg.standard4.validate().unwrap();
     }
 
     #[test]
@@ -573,6 +691,7 @@ mod tests {
         ensure_user_files(data.path()).unwrap();
         assert!(data.path().join("rules/standard2.json").is_file());
         assert!(data.path().join("rules/standard3.json").is_file());
+        assert!(data.path().join("rules/standard4.json").is_file());
         let cfg = RuleConfig::load(data.path()).unwrap();
         assert_eq!(cfg.standard2.ethnics["ARG"], "SAMed");
         // 二次 ensure：已存在不覆盖（写个标记内容验证不被冲掉）。
@@ -619,13 +738,13 @@ mod tests {
     fn registry_registers_all_standards_and_rejects_overlapping_lists() {
         // 主题：标准登记表与冲突守卫。
         let cfg = RuleConfig::builtin();
-        let lists = cfg.folder_lists();
-        // ① 登记顺序即判定优先级：标准二在前、标准三在后；两份清单都非空。
+        let lists = cfg.dir_specs();
+        // ① 登记顺序即判定优先级：标准二 → 标准三 → 标准四；三份口径都非空。
         assert_eq!(
             lists.iter().map(|(t, _)| *t).collect::<Vec<_>>(),
-            vec![2, 3]
+            vec![2, 3, 4]
         );
-        assert!(lists.iter().all(|(_, f)| !f.is_empty()));
+        assert!(lists.iter().all(|(_, s)| !s.declared_names().is_empty()));
         // ② 出厂两份清单交集为 0 → 通过（标准二 14 目录、标准三 126 目录，实测无一名重合）。
         validate_registry(&RuleConfig::builtin()).unwrap();
         // ②′ 再单独钉一次「新增的 64 条多级目录与标准二 14 条交集为 0」——
@@ -671,5 +790,18 @@ mod tests {
         let mut cfg = RuleConfig::builtin();
         cfg.standard2.folder_list = Vec::new();
         validate_registry(&cfg).unwrap();
+        // L10：Listed 条目落在标准四网格的二/三级（如 standard3 写 "3/12"）也必须报冲突——
+        // 只比一级目录名拦不住，且会被先登记的 standard3 子集轮吃掉。
+        let mut cfg = RuleConfig::builtin();
+        cfg.standard3.folder_list.push("3/12".into());
+        let err = validate_registry(&cfg).unwrap_err();
+        assert!(
+            err.contains("标准3") && err.contains("标准4") && err.contains("3/12"),
+            "深层 Listed/Grid 交叉必须被拒: {err}"
+        );
+        // 标准二的一级目录名 "3" 落在网格首段同样被拦（既有交集检查）。
+        let mut cfg = RuleConfig::builtin();
+        cfg.standard2.folder_list.push("3".into());
+        assert!(validate_registry(&cfg).is_err());
     }
 }

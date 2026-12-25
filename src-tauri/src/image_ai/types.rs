@@ -453,6 +453,19 @@ pub struct ProviderConfig {
     pub api_key: Option<SealedKey>,
 }
 
+/// 生成图保存位置模式（序列化为 camelCase：`generated` / `formal`）。
+/// - `Generated`（默认，对应「另存到别处」）：写 `<包>/_generated/<池或四码>/`；
+///   若设置了 `custom_save_dir`，则改写自定义目录下的 `<池或四码>/`。
+/// - `Formal`：标准四包直接写进正式四段目录 `<包>/<种族码>/<肤色码>/<发长码>/<发色码>/`（抽图池）；
+///   四码不全或非标准四包时回落 `<包>/_generated/`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SaveMode {
+    #[default]
+    Generated,
+    Formal,
+}
+
 /// 生图设置。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -471,6 +484,12 @@ pub struct GenSettings {
     pub concurrency: u32,
     /// 保存图片的文件名模板（支持 {uid}/{index} 等占位）
     pub naming_pattern: String,
+    /// 生成图保存位置模式；老文件缺该字段时按默认 `generated`（当前行为）处理。
+    #[serde(default)]
+    pub save_mode: SaveMode,
+    /// 「另存到别处」时的自定义目录；空串 = 头像包内 `_generated`（默认行为）。
+    #[serde(default)]
+    pub custom_save_dir: String,
 }
 
 /// `gallery_record_limit` 缺省（出厂 100）：老文件缺该字段时兜底，避免整份设置解析失败。
@@ -486,6 +505,8 @@ impl Default for GenSettings {
             gallery_record_limit: 100,
             concurrency: 1,
             naming_pattern: "{uid}_{index}".into(),
+            save_mode: SaveMode::Generated,
+            custom_save_dir: String::new(),
         }
     }
 }
@@ -745,6 +766,11 @@ pub struct GenRequest {
     /// 提示词模板 id：随请求写入画廊记录；未选模板时 None。
     #[serde(default)]
     pub template_id: Option<String>,
+    /// 本次生成定下的发色码（`RenderOutcome.hair_color_code` 原样带回，None = 未随机发色）。
+    /// 名单发色未知（1）时由提示词组装随机挑一个合法发色码，提示词里的色名与存图目录第四段
+    /// 共用这一个值；写入画廊记录后「保存并替换 / 收尾自动替换」按 image id 取回同一码。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hair_color_code: Option<u8>,
     /// 国籍三字码：**只用于日志与记录展示**，任何适配器都不发送；未知时 None。
     #[serde(default)]
     pub nationality: Option<String>,
@@ -810,6 +836,7 @@ pub(crate) fn test_req_base() -> GenRequest {
         uid: None,
         name: None,
         template_id: None,
+        hair_color_code: None,
         nationality: None,
         club: None,
         call_mode: None,
@@ -887,6 +914,9 @@ pub struct GalleryRecord {
     /// 提示词模板 id；空串 = 未选模板
     #[serde(default)]
     pub template_id: String,
+    /// 本次生成定下的发色码（发色未知时随机挑中的合法码；老记录/未随机为 None）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hair_color_code: Option<u8>,
     /// 「另存为 / 保存并替换」把该图落盘到的绝对路径；从未保存过为 None（不写进 JSON）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_path: Option<String>,

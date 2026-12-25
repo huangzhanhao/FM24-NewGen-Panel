@@ -288,6 +288,20 @@ describe('queue store', () => {
     });
   });
 
+  it('buildQueueEntries 逐行携带各自组装挑中的 hairColorCode', async () => {
+    imageaiStore.config = cfg;
+    selectProvider('provA');
+    vi.mocked(api.previewPrompt)
+      .mockResolvedValueOnce({ text: 'u1 的金发', missing: [], defaulted: [], hairColorCode: 3 })
+      .mockResolvedValueOnce({ text: 'u2 的金发', missing: [], defaulted: [], hairColorCode: 9 });
+    const entries = await buildQueueEntries([
+      { uid: 'u1', name: '甲' },
+      { uid: 'u2', name: '乙' },
+    ]);
+    expect(entries[0].req.hairColorCode).toBe(3);
+    expect(entries[1].req.hairColorCode).toBe(9);
+  });
+
   it('buildQueueEntries rejects when model is missing', async () => {
     imageaiStore.config = cfg;
     imageaiStore.model = '';
@@ -695,6 +709,16 @@ describe('数据源与保存并替换', () => {
     expect(imageaiStore.prompt).toBe('甲的专属提示词');
   });
 
+  it('未知发色时组装挑中的 hairColorCode 随本次生成请求下发（不各挑各的）', async () => {
+    await pickSource('u1', '甲');
+    vi.mocked(api.previewPrompt).mockResolvedValueOnce({
+      text: '一头金色的甲', missing: [], defaulted: [], hairColorCode: 7,
+    });
+    await generate();
+    expect(imageaiStore.hairColorCode).toBe(7);
+    expect(vi.mocked(api.generateImage).mock.calls[0][0].hairColorCode).toBe(7);
+  });
+
   it('generate sends the hand-edited box text verbatim instead of rerolling', async () => {
     await pickSource('u1', '甲');
     imageaiStore.prompt = '我手改过的提示词';
@@ -766,7 +790,10 @@ describe('数据源与保存并替换', () => {
       base: 'C:/pack/_generated',
       rel: 'MENA/u1_1.png',
     });
-    expect(api.previewSaveTarget).toHaveBeenCalledWith('u1');
+    expect(api.previewSaveTarget).toHaveBeenCalledWith('u1', null);
+    // 传了图片 id：后端按该图的画廊记录回查本次生成发色码（预览与保存同一落点）。
+    await previewSaveTarget('u1', 'img1');
+    expect(api.previewSaveTarget).toHaveBeenLastCalledWith('u1', 'img1');
   });
 
   it('rerollBorrowed 只回填当前借用行：切行或退出借用后丢弃结果', async () => {
@@ -1287,7 +1314,7 @@ describe('本次结果画廊：队列跑一张进一张、只收有字节的记�
     // ④ 保存对象取自图自带的 uid：工作台没选人也能存，且不因此改写 sourcePlayer
     expect(imageaiStore.sourcePlayer).toBeNull();
     await previewSaveTarget('zu1');
-    expect(api.previewSaveTarget).toHaveBeenCalledWith('zu1');
+    expect(api.previewSaveTarget).toHaveBeenCalledWith('zu1', null);
     await saveAndReplace('zimg1', undefined, 'zu1', '甲');
     expect(api.saveAndReplace).toHaveBeenCalledWith('zimg1', 'zu1', true, undefined, undefined, undefined);
     expect(imageaiStore.sourcePlayer).toBeNull();

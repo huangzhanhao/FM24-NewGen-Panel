@@ -44,8 +44,8 @@ pub use config::{
 // ---- 画廊记录与双淘汰闸门 -------------------------------------------------------------------------------------------
 #[allow(unused_imports)] // 见上：门面契约面宽于内部用量
 pub use gallery::{
-    enforce_gallery_limit, enforce_image_limit, gallery_path, load_gallery_items, now_ts,
-    record_gallery, record_saved_image,
+    enforce_gallery_limit, enforce_image_limit, gallery_path, hair_color_code_for,
+    load_gallery_items, now_ts, record_gallery, record_saved_image,
 };
 
 // ---- 生成编排 -------------------------------------------------------------------------------------------------------
@@ -58,7 +58,10 @@ pub use types::{person_summary, request_summary};
 pub use keys::{load_stored_keys, open_key, seal_key};
 
 // ---- 模板渲染 -------------------------------------------------------------------------------------------------------
-pub use prompt::{build_vars, render, RenderOutcome};
+#[allow(unused_imports)] // build_vars 保留为不带发色码的兼容入口（单测与门面契约消费）
+pub use prompt::{
+    build_vars, build_vars_with_hair_color, build_vars_with_hair_color_axis, render, RenderOutcome,
+};
 
 // ---- 准入校验 -------------------------------------------------------------------------------------------------------
 pub use validate::validate_complete;
@@ -69,7 +72,7 @@ pub use types::{
     classify_provider_error, from_http_status, kind_from_business_code, CancelToken, Capabilities,
     DetailPools, GalleryItem, GalleryRecord, GenErrorKind, GenImage, GenRequest, GenResult,
     GenSettings, GenStage, ImageAiFile, ImageGenError, ModelInfo, PromptTemplate, ProviderConfig,
-    ProviderKind, SealedKey, ShotPool, SizeRules, StaffPools,
+    ProviderKind, SaveMode, SealedKey, ShotPool, SizeRules, StaffPools,
 };
 
 // ---- crate 内部可见（非公开 API） -----------------------------------------------------------------------------------

@@ -10,6 +10,7 @@ use std::sync::LazyLock;
 
 use super::config::Config;
 use super::types::{DetailPools, PromptTemplate};
+use crate::templates::standard4::{parse_digits, CodeAxis};
 
 // ===================== 模板渲染：{{key}} / {{key|默认值}} ============================================================
 
@@ -25,6 +26,12 @@ pub struct RenderOutcome {
     /// **不拦生成**，只用于给用户一条低强度提示：提示词里那些「效力于职业联赛」之类的
     /// 说法并非来自名单，而是模板兜底——分辨不出哪些是装饰、哪些是事实，就把事实交给用户看。
     pub defaulted: Vec<String>,
+    /// 本次渲染为「发色未知（hair_color=1）」随机挑中的发色码（已排除未知哨兵 1）。
+    /// 【同一次生成只挑一次】前端把它随生成请求带下去（`GenRequest.hair_color_code`），
+    /// 存图路径用同一个码拼第四段目录 —— 保证「图里是什么发色」与「落在哪个目录」一致。
+    /// 发色已知、或未按球员数据源渲染（无数据源/手工模板）时为 None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hair_color_code: Option<u8>,
 }
 
 /// 渲染模板正文：`{{key}}` 展开为 vars 中的值，`{{key|默认值}}` 在 vars 缺该键时展开为
@@ -74,7 +81,7 @@ pub fn render(body: &str, vars: &HashMap<String, String>) -> RenderOutcome {
         out.push(ch);
         i += ch.len_utf8();
     }
-    RenderOutcome { text: out, missing, defaulted }
+    RenderOutcome { text: out, missing, defaulted, hair_color_code: None }
 }
 
 // ===================== 词库与码值映射（内容在模板里，代码只留「出厂默认」的读取口） ==================================
@@ -145,19 +152,50 @@ fn map_or_builtin<'a>(
     }
 }
 
-/// 从发色映射里随机取一个**真实颜色**（排除「未知」这一档本身）。排序后再取，
-/// 使结果不依赖 HashMap 迭代顺序。
-fn random_hair_color(hair_colors: &HashMap<String, String>) -> String {
-    let mut pool: Vec<&String> = hair_colors
+/// 发色映射被删光真实色名时的兜底：`15` 是内置色卡里「黑色」对应的 FM 发色码。
+/// 选它而不是再随机，是为了让提示词里的「黑色」与落盘目录第四段保持同一语义；
+/// 若当前生效的码域不包含 15，则退回码域内第一个非未知码（仍保证色名与码同源）。
+const FALLBACK_HAIR_COLOR_CODE: u8 = 15;
+
+/// 兼容入口用的出厂默认发色码域（内置 standard4.json 的 `CodeDomains.HairColor`）。
+/// 生产路径（`preview_prompt`）传入当前生效规则文件的码域，避免提示词挑码与落点校验分叉。
+static DEFAULT_HAIR_COLOR_AXIS: LazyLock<CodeAxis> = LazyLock::new(|| {
+    crate::templates::RuleConfig::builtin().standard4.code_domains.hair_color
+});
+
+/// 从发色映射里随机挑一个**可生成的真实发色**，返回 `(发色码, 色名)`：
+/// - 候选必须落在 `axis`（标准四 `CodeDomains.HairColor`）内、码 `1` 只表示「未知」不作为可生成颜色，
+///   映射值为「未知」的档一并排除 —— 与 `standard4::code_dir_with_hair_color` 的落点校验同一码域；
+/// - 排序后再取，使结果不依赖 HashMap 迭代顺序；
+/// - 映射里没有可用真实色名时仍从同一码域兜底挑码（优先 15），色名优先取该码在映射/出厂色卡里的名字。
+fn random_hair_color_choice(
+    hair_colors: &HashMap<String, String>,
+    axis: CodeAxis,
+) -> Option<(u8, String)> {
+    let mut pool: Vec<(u8, &String)> = hair_colors
         .iter()
-        .filter(|(code, name)| code.as_str() != "1" && name.as_str() != "未知")
-        .map(|(_, name)| name)
+        .filter_map(|(code, name)| {
+            let code: u8 = code.trim().parse().ok()?;
+            (code != 1 && axis.holds(code) && name != "未知").then_some((code, name))
+        })
         .collect();
-    pool.sort_unstable();
-    if pool.is_empty() {
-        return "黑色".into();
+    pool.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+    if !pool.is_empty() {
+        let (code, name) = pool[rand::rng().random_range(0..pool.len())];
+        return Some((code, name.clone()));
     }
-    pick(&pool).to_string()
+    let fallback = if FALLBACK_HAIR_COLOR_CODE != 1 && axis.holds(FALLBACK_HAIR_COLOR_CODE) {
+        FALLBACK_HAIR_COLOR_CODE
+    } else {
+        axis.iter().find(|&c| c != 1)?
+    };
+    let name = hair_colors
+        .get(&fallback.to_string())
+        .filter(|n| *n != "未知")
+        .cloned()
+        .or_else(|| BUILTIN_POOLS.hair_color.get(&fallback.to_string()).cloned())
+        .unwrap_or_else(|| "黑色".into());
+    Some((fallback, name))
 }
 
 // ===================== 球员数据源 → 模板变量（与 render 同层的纯函数） ===============================================
@@ -174,17 +212,42 @@ fn random_hair_color(hair_colors: &HashMap<String, String>) -> String {
 /// （`detailed` 为 None）属结构性缺席，按约定从合理区间随机补足。
 ///
 /// 【随机是常态】发型样式/胡须/表情/景别+动作（联动一掷）/打光/背景/球衣细节 RTF 本就不
-/// 提供，每次构建重掷（同一球员每次生成换一套）；发色码 `1`（未知）同样随机取真实色名。
+/// 提供，每次构建重掷（同一球员每次生成换一套）；发色码 `1`（未知）同样随机挑一个**合法发色码**
+/// 与对应色名（见 [`build_vars_with_hair_color`]）。
 /// 词库与码值映射随**模板**传入（[`PromptTemplate::pools`]），未写逐组回落出厂默认。
 ///
 /// 【身份二分】记录自带的数据源类别决定职员路径：职位非空时 identity 渲染原文，服装/球衣细节/
 /// 景别动作换职员池（`pools.staff`）；空职位不写 identity，交给模板默认值兜底。
 ///
-/// 返回可直接交给 [`render`] 的变量表。
+/// 返回可直接交给 [`render`] 的变量表（不关心随机发色码的调用方用这个入口）。
+#[allow(dead_code)] // 兼容入口：生产走 build_vars_with_hair_color，单测/外部契约仍用此名
 pub fn build_vars(
     rec: &crate::rtf_scanner::PlayerRecord,
     tpl: &PromptTemplate,
 ) -> HashMap<String, String> {
+    build_vars_with_hair_color(rec, tpl).0
+}
+
+/// 同 [`build_vars`]，额外返回本次为「发色未知」随机挑中的发色码（`None` = 没有走随机发色）。
+/// 【同一次生成只挑一次】调用方（`preview_prompt`）把该码随 `RenderOutcome.hair_color_code`
+/// 返回给前端、再随生成请求下发到存图路径；提示词色名与目录第四段来自这同一个码，
+/// 不会出现「提示词挑金色、落盘目录却是另一个色码」的分裂。
+/// 【发色码域与标准四一致】生产路径用 [`build_vars_with_hair_color_axis`] 传入当前生效的
+/// `CodeDomains.HairColor`；本兼容入口使用出厂默认码域（单测/旧调用）。
+pub fn build_vars_with_hair_color(
+    rec: &crate::rtf_scanner::PlayerRecord,
+    tpl: &PromptTemplate,
+) -> (HashMap<String, String>, Option<u8>) {
+    build_vars_with_hair_color_axis(rec, tpl, *DEFAULT_HAIR_COLOR_AXIS)
+}
+
+/// 同 [`build_vars_with_hair_color`]，但发色随机挑码以传入的 `hair_color_axis`（标准四
+/// `CodeDomains.HairColor`）为准 —— 提示词色名与落盘目录第四段来自同一码域、同一个码。
+pub fn build_vars_with_hair_color_axis(
+    rec: &crate::rtf_scanner::PlayerRecord,
+    tpl: &PromptTemplate,
+    hair_color_axis: CodeAxis,
+) -> (HashMap<String, String>, Option<u8>) {
     let mut vars = HashMap::new();
     vars.insert("uid".into(), rec.uid.clone());
     vars.insert("name".into(), rec.name.clone());
@@ -233,20 +296,41 @@ pub fn build_vars(
     {
         vars.insert("ethnicity".into(), v.clone());
     }
-    // 发色解析：映射值「未知」→ 随机真实色名；码查不到或光头（发长码 0）→ None。
-    // 两处消费：独立变量 hairColor + 并入 hairStyle 出口（见发型段），光头自然无色。
-    let hair_color_name: Option<String> = if !rec.hair_color.is_empty() && rec.hair_length != "0" {
+    // 发色解析：码 `1`（未知哨兵）或映射值「未知」→ 在标准四发色码域内随机挑一个**可生成的真实发色**
+    // （排除 1/未知），同时记下挑中的发色码，供存图路径共用；码查不到或空串 → None。
+    // 光头（发长码 0）不写发色名（hairColor 不入 map、hairStyle 不带「一头{色}，」前缀），
+    // 但发色码照常返回（继续决定四段目录与存图路径）。
+    // 光头判定与 `standard4::codes_of` 同一取码口径（纯数字、按数值）：`"00"` 这类前导零写法
+    // 同样按发长码 0 处理，不能只看字符串是否等于 "0"（否则抽图认作光头、提示词却写发色名）。
+    let bald = parse_digits(&rec.hair_length) == Some(0);
+    let mut hair_color_code: Option<u8> = None;
+    let mut hair_color_name: Option<String> = None;
+    if !rec.hair_color.trim().is_empty() {
+        let raw = rec.hair_color.trim();
+        let raw_code = parse_digits(raw); // 纯数字口径：`"+1"` 不是数字码，不会命中哨兵/色卡
         let hair_colors = map_or_builtin(&pools.hair_color, &BUILTIN_POOLS.hair_color);
-        hair_colors.get(&rec.hair_color).map(|name| {
-            if name == "未知" {
-                random_hair_color(hair_colors)
-            } else {
-                name.clone()
+        let chosen: Option<(Option<u8>, String)> = if raw_code == Some(1) {
+            random_hair_color_choice(hair_colors, hair_color_axis)
+                .map(|(code, name)| (Some(code), name))
+        } else {
+            // 色卡先按原文查（兼容用户自定义的非数字键），未命中再按数值查：`"07"` 与 `"7"` 同一档。
+            let mapped = hair_colors
+                .get(raw)
+                .or_else(|| raw_code.and_then(|v| hair_colors.get(&v.to_string())));
+            match mapped {
+                Some(name) if name == "未知" => random_hair_color_choice(hair_colors, hair_color_axis)
+                    .map(|(code, chosen)| (Some(code), chosen)),
+                Some(name) => Some((None, name.clone())),
+                None => None,
             }
-        })
-    } else {
-        None
-    };
+        };
+        if let Some((code, name)) = chosen {
+            hair_color_code = code;
+            if !bald {
+                hair_color_name = Some(name);
+            }
+        }
+    }
     if let Some(c) = &hair_color_name {
         vars.insert("hairColor".into(), c.clone());
     }
@@ -360,7 +444,7 @@ pub fn build_vars(
         let style = pick(p).to_string();
         vars.insert(
             "hairStyle".into(),
-            // 发色并入发型出口：单一变量承载发色+剪法，光头（无色）不渲染发色。
+            // 发色并入发型出口：单一变量承载发色+剪法；光头不写发色名（只留剪法）。
             match &hair_color_name {
                 Some(c) => format!("一头{c}，{style}"),
                 None => style,
@@ -410,7 +494,7 @@ pub fn build_vars(
         vars.remove("beard");
     }
 
-    vars
+    (vars, hair_color_code)
 }
 
 // ===================== 单元测试：渲染契约 + build_vars 全部维度 ======================================================
@@ -646,44 +730,115 @@ mod tests {
 
     #[test]
     fn build_vars_unknown_hair_color_never_reaches_prompt() {
-        // 发色码 1 = 未知：「未知」不得进提示词，改取映射内的真实色名；
-        // 真实色名被用户删光（映射只剩「未知」档）时随机池为空 → 兜底「黑色」。
+        // 发色码 1 = 未知：「未知」不得进提示词，改成从映射里随机挑一个**合法发色码**
+        // （排除 1），并返回这个码供本次生成落盘共用；色名必须与这个码一一对应。
         let mut tpl = builtin_tpl();
         let mut rec = sample_record(None);
         rec.hair_color = "1".into();
         for _ in 0..50 {
-            let vars = build_vars(&rec, &tpl);
+            let (vars, code) = build_vars_with_hair_color(&rec, &tpl);
+            let code = code.expect("发色未知时应挑出一个合法发色码");
+            assert_ne!(code, 1, "1 只表示未知，不能作为可生成的颜色");
             let got = &vars["hairColor"];
             assert_ne!(got, "未知");
+            assert_eq!(
+                tpl.pools.hair_color.get(&code.to_string()),
+                Some(got),
+                "提示词里的色名必须与选中的发色码 {code} 一致"
+            );
             assert!(
-                tpl.pools.hair_color.values().any(|v| v == got),
-                "应是映射内的真实色名，实际 {got}"
+                vars["hairStyle"].starts_with(&format!("一头{got}，")),
+                "发型出口应使用同一个色名，实际「{}」",
+                vars["hairStyle"]
             );
         }
+        // 真实色名被用户删光（映射只剩「未知」档）时随机池为空 → 兜底「黑色」，
+        // 并固定对应内置「黑色」的 FM 发色码 15（避免提示词与落盘目录对不上）。
         tpl.pools.hair_color = [("1".to_string(), "未知".to_string())]
             .into_iter()
             .collect();
-        assert_eq!(build_vars(&rec, &tpl)["hairColor"], "黑色");
+        let (vars, code) = build_vars_with_hair_color(&rec, &tpl);
+        assert_eq!(vars["hairColor"], "黑色");
+        assert_eq!(code, Some(15));
+        // 发色已知具体码时不需要随机覆盖：不返回 hair_color_code，色名照映射取。
+        let mut known = sample_record(None);
+        known.hair_color = "3".into();
+        let (vars, code) = build_vars_with_hair_color(&known, &builtin_tpl());
+        assert_eq!(vars["hairColor"], "金色");
+        assert_eq!(code, None);
+    }
+
+    #[test]
+    fn hair_color_pick_respects_standard4_domain() {
+        // 主题：M2 —— 提示词挑码与落点校验同一码域（CodeDomains.HairColor）；
+        // 映射里即使有码域外的键，也不会被挑中（不再与目录第四段静默分叉）。
+        let tpl = builtin_tpl();
+        let mut rec = sample_record(None);
+        rec.hair_color = "1".into();
+        let axis = CodeAxis { first: 1, count: 5 }; // 1–5，可生成 2–5
+        for _ in 0..50 {
+            let (vars, code) = build_vars_with_hair_color_axis(&rec, &tpl, axis);
+            let code = code.expect("码域内应挑出合法发色码");
+            assert!((2..=5).contains(&code), "挑码必须落在传入码域内，实际 {code}");
+            assert_eq!(
+                tpl.pools.hair_color.get(&code.to_string()),
+                Some(&vars["hairColor"]),
+                "色名必须来自同一个码"
+            );
+        }
     }
 
     #[test]
     fn build_vars_hair_style_length_code_edges() {
-        // 光头（发长码 0）不发色：避免「黑色光头」这类矛盾描述；长度语义由发型词库第 0 档承载。
+        // 光头（发长码 0）不写发色名：hairColor 不入 map、hairStyle 不带「一头{色}，」前缀；
+        // 长度语义由发型词库第 0 档承载。
         let tpl = builtin_tpl();
         let mut rec = sample_record(None);
-        rec.hair_length = "0".into();
+        rec.hair_length = "0".into(); // sample_record 的发色码为 "3"（金色）
         let vars = build_vars(&rec, &tpl);
-        assert!(!vars.contains_key("hairColor"));
+        assert!(!vars.contains_key("hairColor"), "光头不写发色名");
         assert!(
             !vars["hairStyle"].starts_with("一头"),
-            "光头发型不得带发色前缀"
-        );
-        // 光头档取词库原文（0 档可多候选）
-        assert!(
-            tpl.pools.hair_style_by_length["0"].contains(&vars["hairStyle"]),
-            "光头发型「{}」应取自发长码 0 档词库",
+            "光头发型不得带发色前缀，实际「{}」",
             vars["hairStyle"]
         );
+        // 光头档取词库原文（0 档可多候选）
+        let style = vars["hairStyle"].clone();
+        assert!(
+            tpl.pools.hair_style_by_length["0"].contains(&style),
+            "光头发型「{style}」应取自发长码 0 档词库"
+        );
+        // 光头 + 发色未知（1）：发色名仍不写，但发色码照常返回（继续决定四段目录与存图路径）。
+        let mut bald_unknown = sample_record(None);
+        bald_unknown.hair_length = "0".into();
+        bald_unknown.hair_color = "1".into();
+        let (vars, code) = build_vars_with_hair_color(&bald_unknown, &tpl);
+        let code = code.expect("光头发色未知也应返回本次挑中的发色码");
+        assert!((2..=19).contains(&code), "发色码应来自合法可生成码域，实际 {code}");
+        assert!(!vars.contains_key("hairColor"), "光头发色未知也不写发色名");
+        assert!(tpl.pools.hair_style_by_length["0"].contains(&vars["hairStyle"]));
+
+        // L3 回归：记录码按「纯数字、按数值」口径解析（与 standard4::codes_of 的 parse_code 同口径）——
+        // "00" 同样是光头（不写发色名）；"07" 与 "7" 同一档色卡；"+1" 不是数字码，不得当未知哨兵随机取色。
+        let mut zero_padded = sample_record(None);
+        zero_padded.hair_length = "00".into();
+        let vars = build_vars(&zero_padded, &tpl);
+        assert!(!vars.contains_key("hairColor"), "\"00\" 应认作光头，不写发色名");
+        assert!(
+            !vars["hairStyle"].starts_with("一头"),
+            "\"00\" 光头发型不得带发色前缀，实际「{}」",
+            vars["hairStyle"]
+        );
+        let mut padded_color = sample_record(None);
+        padded_color.hair_color = "07".into();
+        let (vars, code) = build_vars_with_hair_color(&padded_color, &tpl);
+        assert_eq!(vars["hairColor"], tpl.pools.hair_color["7"], "\"07\" 与 \"7\" 同一档色卡");
+        assert_eq!(code, None, "已知色码不产生随机覆盖码");
+        let mut plus_one = sample_record(None);
+        plus_one.hair_color = "+1".into();
+        let (vars, code) = build_vars_with_hair_color(&plus_one, &tpl);
+        assert!(!vars.contains_key("hairColor"), "\"+1\" 不是数字码，不得当未知哨兵随机取色");
+        assert_eq!(code, None);
 
         // 发长码查不到（脏数据）→ 先落码 2 档；模板连码 2 档都没有 → 落 BTreeMap 第一档；
         // 命中的档位存在但为空 → 不入 map，交由模板默认值接管。

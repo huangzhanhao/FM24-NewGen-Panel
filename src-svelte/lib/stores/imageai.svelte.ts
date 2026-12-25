@@ -205,6 +205,9 @@ export const imageaiStore = $state({
   model: '',
   templateId: 'default',
   prompt: '',
+  /** 最近一次后端组装为「发色未知（hair_color=1）」挑中的合法发色码（null=未随机）。
+   *  提示词渲染与存图目录共用这一个值：随生成请求下发、后端写入画廊记录，落点阶段回查同一个码。 */
+  hairColorCode: null as number | null,
   /** 输入框是否被手工改过。未改 → 每次生成都重掷随机细节（组装新提示词再发出）；
    *  改过 → 原样发送框内文本，不用后端组装结果覆盖用户的修改。 */
   promptDirty: false,
@@ -634,12 +637,14 @@ export async function applyTemplate(id: string) {
     if (seq !== templateSeq) return; // 已被更晚的一次切模板取代：不覆盖新模板的正文
     imageaiStore.prompt = rendered.text;
     imageaiStore.promptDefaults = rendered.defaulted; // 「这些说法来自模板兜底」的提示源
+    imageaiStore.hairColorCode = rendered.hairColorCode ?? null;
     imageaiStore.promptDirty = false;
   } catch (e) {
     if (seq !== templateSeq) return; // 过期请求的失败不再打扰用户
     // 失败时正文退回模板原文，不留上一个模板的残文；错误仍向上抛。
     imageaiStore.prompt = tpl.body;
     imageaiStore.promptDefaults = [];
+    imageaiStore.hairColorCode = null;
     throw e;
   }
 }
@@ -666,6 +671,7 @@ async function rerollCore(uid: string, isCurrent: () => boolean) {
     if (rendered.missing.length > 0) return;
     imageaiStore.prompt = rendered.text;
     imageaiStore.promptDefaults = rendered.defaulted;
+    imageaiStore.hairColorCode = rendered.hairColorCode ?? null;
     imageaiStore.promptDirty = false;
   } catch {
     // 组装失败不打断选人/核对流程
@@ -689,6 +695,7 @@ export async function rerollBorrowed(uid: string) {
 
 export function clearSourcePlayer() {
   imageaiStore.sourcePlayer = null;
+  imageaiStore.hairColorCode = null;
 }
 
 /** 手动重掷：按当前数据源重新组装一版提示词回填输入框（含新一轮随机细节），覆盖框内手改。
@@ -713,6 +720,12 @@ export async function generate(meta?: { size?: string; seed?: string }) {
     if (rendered.missing.length > 0) throw new Error(t.gen.missingPlaceholders(rendered.missing));
     imageaiStore.prompt = rendered.text; // 回填：框内文本与实发一致
     imageaiStore.promptDefaults = rendered.defaulted;
+    // 发色未知时后端组装挑中的发色码：随本次生成请求下发（不要落点阶段再挑一次）。
+    // - 本轮重掷：用刚组装返回的码；
+    // - 手改过但仍有数据源：提示词文本仍源自上一次组装，保留那次挑中的码；
+    // - 无数据源（纯手填模板）：没有任何发色码，置空。
+    if (reroll) imageaiStore.hairColorCode = rendered.hairColorCode ?? null;
+    else if (!sp) imageaiStore.hairColorCode = null;
     imageaiStore.promptDirty = false;
     const caps = imageaiStore.modelInfo?.capabilities;
     // 同参重生：meta 提供原图尺寸/Seed（'' = 随机）；不传则用工作台当前值。
@@ -735,6 +748,7 @@ export async function generate(meta?: { size?: string; seed?: string }) {
       nationality: rec?.primaryNat?.trim() || null,
       club: rec?.detailed?.club?.trim() || null,
       templateId: imageaiStore.templateId,
+      hairColorCode: imageaiStore.hairColorCode,
       size,
       n: imageaiStore.n,
       quality: imageaiStore.quality === 'auto' ? null : imageaiStore.quality,
@@ -821,8 +835,8 @@ export async function saveAndReplace(
 
 /** 取「保存并替换」的默认落点（池 + 命名模板，后端已避让），供弹窗预填与展示。
  *  uid 口径与 saveAndReplace 完全一致（显式传入优先，否则回落数据源）。 */
-export async function previewSaveTarget(uid?: string | null) {
-  return api.previewSaveTarget(saveTargetUid(uid));
+export async function previewSaveTarget(uid?: string | null, imageId?: string | null) {
+  return api.previewSaveTarget(saveTargetUid(uid), imageId ?? null);
 }
 
 // ===================== 批量生成队列 ==================================================================================
@@ -859,6 +873,8 @@ export async function buildQueueEntries(rows: ReadonlyArray<PlayerRow>): Promise
         uid: r.uid,
         name: r.name,
         templateId: imageaiStore.templateId,
+        // 逐行带上本行提示词渲染时随机挑中的发色码（发色未知时）：队列落盘沿用同一个码。
+        hairColorCode: rendered.hairColorCode ?? null,
         promptExtend: caps?.supportsPromptExtend ? imageaiStore.promptExtend : null,
         watermark: caps?.supportsWatermark ? imageaiStore.watermark : null,
         promptExtendMode: caps?.supportsPromptExtendMode ? imageaiStore.promptExtendMode : null,
@@ -1067,6 +1083,7 @@ export function queueBorrowForm(id: string | null): boolean {
   imageaiStore.templateId = req.templateId ?? 'default';
   imageaiStore.prompt = req.prompt;
   // 该行文本已定稿：标 dirty 让「重掷」不再用后端组装结果覆盖它。
+  imageaiStore.hairColorCode = req.hairColorCode ?? null;
   imageaiStore.promptDirty = true;
   imageaiStore.promptDefaults = []; // 借用行自带文本，上一轮的「默认值兜底」提示不再对应它
   imageaiStore.negative = req.negativePrompt;
@@ -1107,6 +1124,7 @@ export function queueFormRequest(): GenRequest | null {
     seed: parseSeed(imageaiStore.seed),
     steps: caps?.supportsSteps ? parseSteps(imageaiStore.steps) : null,
     guidance: caps?.supportsGuidance ? parseGuidance(imageaiStore.guidance) : null,
+    hairColorCode: imageaiStore.hairColorCode,
     promptExtend: caps?.supportsPromptExtend ? imageaiStore.promptExtend : null,
     watermark: caps?.supportsWatermark ? imageaiStore.watermark : null,
     promptExtendMode: caps?.supportsPromptExtendMode ? imageaiStore.promptExtendMode : null,

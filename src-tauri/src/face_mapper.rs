@@ -56,9 +56,9 @@ impl Mode {
 
 /// 头像映射器：持有扫描判定的布局与对应标准的抽图模型，负责按模式编排并组装映射条目。
 pub struct FaceMapper {
-    /// 布局判定结果（facepack_scanner::classify 按 templates 的 FolderList 判定）；replace_flow 据此拦截未实现标准。
+    /// 布局判定结果（facepack_scanner::classify 按 templates 的目录口径判定）；replace_flow 据此拦截未实现标准。
     pub layout: PackLayout,
-    /// 抽图模型（标准一平铺 / 标准二种族匹配 / 标准三细分目录检索 / 退化布局递归全池），池的所有权在模型内。
+    /// 抽图模型（标准一平铺 / 标准二种族匹配 / 标准三细分目录检索 / 标准四四码分层 / 退化布局递归全池），池的所有权在模型内。
     rule: Box<dyn PickRule>,
     /// **判据来源**：Preserve/Overwrite 要读的「现有映射」文件。由命令层传当前档当前组的
     /// 存档快照路径（`paths::group_xml_path(user_dir, cur_prf, cur_group)`）；`None` 或文件不存在
@@ -111,7 +111,7 @@ impl FaceMapper {
         existing_xml: Option<PathBuf>,
     ) -> Result<Self, String> {
         // classify 输入剔除垃圾目录（__MACOSX 等不参与判定）——与「扫描头像」共用同一前导。
-        let layout = facepack_scanner::classify_scan(scan, &config.folder_lists());
+        let layout = facepack_scanner::classify_scan(scan, &config.dir_specs());
         Ok(Self {
             layout,
             rule: templates::for_layout(layout, scan, config),
@@ -440,7 +440,7 @@ fn report_skipped(skipped: &[SkippedPlayer], logger: &impl LogSink) {
                 group.len()
             ),
             SkipReason::StaffNotApplicable => format!(
-                "{} 名职员未按标准二的 14 种族目录配图（该标准仅作用于球员）：{samples}",
+                "{} 名职员未按标准二/标准四的目录结构配图（这两套标准仅作用于球员）：{samples}",
                 group.len()
             ),
         };
@@ -469,6 +469,9 @@ fn stat_label(key: &str) -> &str {
         "target_dir_fallback" => "目标目录不可用、改从全池取图",
         "owner_fallback" => "候选目录不可用、改从本国基础池取图",
         "pool_fallback" => "候选与本国目录均不可用、改从 FolderList 内的其他目录取图",
+        "exact_hit" => "精确层命中（已知码匹配、缺失/未知维自由）",
+        "relaxed_hit" => "按 RelaxOrder 放宽后取图",
+        "pack_fallback" => "四维全自由、改从全池取图",
         "wf_family" => "进女球员类别（WF）",
         "staff_family" => "进职员类别（Staff）",
         other => other,

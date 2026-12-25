@@ -12,7 +12,7 @@
 mod assets; // 编译期内嵌的只读映射表（国籍翻译、config.xml 模板、标准规则与 AI 文生图出厂默认）
 mod commands; // Tauri 命令层：前端可调用的所有函数都在这里
 mod face_mapper; // 核心算法：球员 → 头像图片的映射
-mod facepack_scanner; // 头像包扫描器：包布局扫描与标准判定（FolderList 来自 templates，不硬编码）
+mod facepack_scanner; // 头像包扫描器：包布局扫描与标准判定（目录口径来自 templates，不硬编码）
 mod fm_parser; // .fm 存档解析器（FM24：zstd 容器 + 名池/人员块/槽位绑定 + 名单字段还原）
 mod fm_memory; // 运行中的 FM 进程内存读取器（与 .fm 路线产出同一份名单结构）
 mod image_ai; // AI 文生图：契约/配置/模板渲染/生成编排/画廊记录/批量队列（协议见 image_ai_providers，命令在 commands.rs）
@@ -437,7 +437,7 @@ pub fn run() {
             commands::set_current_fm,         // 设置当前组的 FM 存档（不清名单缓存）
             commands::set_current_group,      // 切换当前头像包（组）
             commands::delete_group,           // 删除组
-            commands::check_integrity, // 检查完整性：识别头像包标准（图片直铺 / 标准二 14 目录 / 标准三 126 目录）并给出缺失目录
+            commands::check_integrity, // 检查完整性：识别头像包标准（图片直铺 / 标准二 14 目录 / 标准三 126 目录 / 标准四 四码分层）并给出缺失目录
             commands::create_missing_dirs, // 批量创建缺失目录
             commands::scan_images,     // 扫描头像：建图片索引缓存（供替换复用），结果写日志
             commands::scan_rtf,        // 扫描RTF：解析名单并填充预览缓存，结果写日志
@@ -467,6 +467,7 @@ pub fn run() {
             commands::read_image,      // 读取图片字节（前端转 blob 显示）
             commands::query_logs,      // 分页查询日志
             commands::get_image_ai_state, // 读取 AI 配置快照（服务商/模板/设置，前端初始化）
+            commands::save_image_settings, // 保存生图设置（生成图保存位置等，落盘 image_ai.json）
             commands::render_prompt,   // 渲染模板文本（{{变量|默认值}} 占位，缺省取默认值）
             commands::preview_prompt,  // 按球员数据源渲染模板（uid → build_vars → render）
             commands::save_provider,   // 新增/更新服务商配置（连同设置落盘 image_ai.json）

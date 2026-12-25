@@ -82,6 +82,7 @@ pub fn record_gallery(
                 prompt: req.prompt.clone(),
                 negative_prompt: req.negative_prompt.clone(),
                 template_id: req.template_id.clone().unwrap_or_default(),
+                hair_color_code: req.hair_color_code,
                 saved_path: None,
                 saved_name: None,
             });
@@ -90,6 +91,18 @@ pub fn record_gallery(
     }
     // 裁剪另起一次加锁（不嵌套，避免 std Mutex 重入死锁）；只裁行、不碰图。
     enforce_gallery_limit(data_dir, limit)
+}
+
+/// 查某张生成图的「本次生成发色码」（`record_gallery` 从请求原样落盘）。
+/// 【用途】保存并替换 / 落点预览 / 批量收尾替换都按 image id 回查这一个码，
+/// 与提示词渲染时选中的码一致，不会在落点阶段重新随机或落到 `_generated` 根。
+/// 记录不存在、老记录未带该字段、或读取失败 → None（调用方按无覆盖处理）。
+pub fn hair_color_code_for(data_dir: &Path, image_id: &str) -> Option<u8> {
+    let _guard = GALLERY_IO.lock().unwrap();
+    read_gallery_inner(&gallery_path(data_dir))
+        .into_iter()
+        .find(|r| r.id == image_id)
+        .and_then(|r| r.hair_color_code)
 }
 
 /// 保存落点回写：把「另存为 / 保存并替换」的目标路径与文件名写进对应记录（按图 id 匹配）。
@@ -240,6 +253,7 @@ mod tests {
             prompt: "p".into(),
             negative_prompt: "n".into(),
             template_id: String::new(),
+            hair_color_code: None,
             saved_path: None,
             saved_name: None,
         }
@@ -384,6 +398,7 @@ mod tests {
     #[test]
     fn gallery_record_round_trips_all_fields() {
         let mut r = gallery_rec("id1", 0);
+        r.hair_color_code = Some(7);
         r.saved_path = Some(r"C:\pack\_generated\2002046242_1.png".into());
         r.saved_name = Some("2002046242_1.png".into());
         let s = serde_json::to_string(&r).unwrap();
@@ -396,6 +411,7 @@ mod tests {
             "\"prompt\"",
             "\"negativePrompt\"",
             "\"templateId\"",
+            "\"hairColorCode\"",
             "\"savedPath\"",
             "\"savedName\"",
         ] {
@@ -410,6 +426,7 @@ mod tests {
         assert_eq!(back.prompt, r.prompt);
         assert_eq!(back.negative_prompt, r.negative_prompt);
         assert_eq!(back.template_id, r.template_id);
+        assert_eq!(back.hair_color_code, r.hair_color_code);
         assert_eq!(back.saved_path, r.saved_path);
         assert_eq!(back.saved_name, r.saved_name);
         // 除 id/ts 外均可缺省：精简输入（旧文件）也能解析
@@ -469,6 +486,7 @@ mod tests {
         req.uid = Some("u9".into());
         req.name = Some("乙".into());
         req.template_id = Some("tpl9".into());
+        req.hair_color_code = Some(7);
         record_gallery(dir.path(), &images, &req, 100).unwrap();
         fake_image(dir.path(), "a"); // 只留 a 的图：b 的图不存在，查询期应现算为「无图」
 
@@ -486,6 +504,11 @@ mod tests {
         assert_eq!(a.record.model, "gpt-image-1");
         assert_eq!(a.record.prompt, "一张脸");
         assert_eq!(a.record.template_id, "tpl9");
+        assert_eq!(a.record.hair_color_code, Some(7));
+        // 按图 id 回查同一次生成定下的发色码；其它 id / 不存在返回 None。
+        assert_eq!(hair_color_code_for(dir.path(), "a"), Some(7));
+        assert_eq!(hair_color_code_for(dir.path(), "b"), Some(7));
+        assert_eq!(hair_color_code_for(dir.path(), "missing"), None);
         // 存在性只活在查询期：落盘的 gallery.json 必须**不含** imageAvailable / path 键，
         // 否则一旦有人误把 GalleryItem 写回文件，读回时会被当成持久字段而掩盖。
         let raw = fs::read_to_string(gallery_path(dir.path())).unwrap();

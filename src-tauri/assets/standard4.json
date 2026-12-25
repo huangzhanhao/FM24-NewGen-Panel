@@ -1,0 +1,10 @@
+{
+  "Version": 1,
+  "CodeDomains": {
+    "Ethnicity": { "First": 0, "Count": 11 },
+    "Skin": { "First": 0, "Count": 20 },
+    "HairLength": { "First": 0, "Count": 6 },
+    "HairColor": { "First": 1, "Count": 19 }
+  },
+  "RelaxOrder": ["HairColor", "HairLength", "Skin", "Ethnicity"]
+}
